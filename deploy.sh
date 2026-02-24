@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.5.0"
+declare -r VERSION="1.5.1"
 
 # Enable strict error handling
 set -euo pipefail
@@ -128,67 +128,42 @@ check_dependencies() {
 # =============================================================================
 
 validate_environment() {
-    local errors=0
     local log_file="${LOG_DIR}/validate.log"
 
     # Validate SSH credentials
     progress_wrapper "Validating environment" "
         set_progress 10
         log_step 'Checking user...'
-        if [ -z '\$user' ]; then
-            echo 'ERROR: User (-U) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$user' ] && { echo 'ERROR: User (-U) is required' >> '\$log_file'; exit 1; }
         set_progress 20
         
         log_step 'Checking host...'
-        if [ -z '\$host' ]; then
-            echo 'ERROR: Host (-H) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$host' ] && { echo 'ERROR: Host (-H) is required' >> '\$log_file'; exit 1; }
         set_progress 40
         
         log_step 'Checking port...'
-        if [ -z '\$port' ]; then
-            echo 'ERROR: Port (-p) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$port' ] && { echo 'ERROR: Port (-p) is required' >> '\$log_file'; exit 1; }
         set_progress 50
         
         log_step 'Checking project directory...'
-        if [ -z '\$project_dir' ]; then
-            echo 'ERROR: Project directory (-D) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$project_dir' ] && { echo 'ERROR: Project directory (-D) is required' >> '\$log_file'; exit 1; }
         set_progress 60
         
         log_step 'Checking application path...'
-        if [ -z '\$app_path' ]; then
-            echo 'ERROR: Application path (-d) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$app_path' ] && { echo 'ERROR: Application path (-d) is required' >> '\$log_file'; exit 1; }
         set_progress 70
         
         log_step 'Checking service name...'
-        if [ -z '\$service_name' ]; then
-            echo 'ERROR: Service name (-s) is required' >> '\$log_file'
-            exit 1
-        fi
+        [ -z '\$service_name' ] && { echo 'ERROR: Service name (-s) is required' >> '\$log_file'; exit 1; }
         set_progress 80
         
         log_step 'Checking project directory exists...'
         local abs_project_dir='\${WORK_DIR}/\${project_dir}'
-        if [ ! -d \"\$abs_project_dir\" ]; then
-            echo \"ERROR: Project directory does not exist: \$abs_project_dir\" >> '\$log_file'
-            exit 1
-        fi
+        [ ! -d \"\$abs_project_dir\" ] && { echo \"ERROR: Project directory does not exist: \$abs_project_dir\" >> '\$log_file'; exit 1; }
         set_progress 90
         
         log_step 'Checking .csproj file...'
-        if ! ls \"\$abs_project_dir\"/*.csproj 2>/dev/null | grep -q .; then
-            echo \"ERROR: No .csproj file found in: \$abs_project_dir\" >> '\$log_file'
-            exit 1
-        fi
+        ls \"\$abs_project_dir\"/*.csproj 2>/dev/null | grep -q . || { echo \"ERROR: No .csproj file found in: \$abs_project_dir\" >> '\$log_file'; exit 1; }
         set_progress 100
     "
 
@@ -425,16 +400,13 @@ log_error() {
 
 # Log intermediate step (doesn't interfere with spinner)
 log_step() {
-    # Save cursor position (spinner line)
-    echo -ne "\033[s"
-    # Move cursor to end (after all steps) and print step
-    echo -ne "\033[u"  # Restore to spinner line
-    echo  # Move to new line below spinner
+    # Move to end of screen (below spinner and all previous steps)
+    echo -ne "\033[u"  # Restore cursor to spinner line
+    echo -ne "\033[${LOG_STEP_COUNT}B"  # Move down LOG_STEP_COUNT lines
+    echo  # Move to new line
     echo -e "${INDENT}  $1"
     # Increment step counter
     ((LOG_STEP_COUNT++))
-    # Return cursor to spinner line (move up LOG_STEP_COUNT lines)
-    echo -ne "\033[${LOG_STEP_COUNT}A\033[u"
 }
 
 # =============================================================================
@@ -511,13 +483,12 @@ stop_spinner() {
     # Kill spinner process
     if kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null 2>&1
     fi
 
-    # Restore cursor and clear line
-    echo -ne "\033[u\033[K"
-
-    # Clear all step lines below
+    # Move cursor to end of steps and clear all lines
+    echo -ne "\033[u"  # Restore to spinner line
+    echo -ne "\033[K"  # Clear spinner line
     for ((i=0; i<LOG_STEP_COUNT; i++)); do
         echo -ne "\033[B\033[K"  # Move down, clear line
     done
@@ -531,6 +502,7 @@ stop_spinner() {
         echo
     else
         echo -ne "${RED}✗${NC} ${message}"
+        draw_progress_bar $PROGRESS_VALUE
         echo
     fi
 
@@ -552,13 +524,14 @@ progress_wrapper() {
 
     # Export function for use in eval
     export -f set_progress
+    export -f log_step
 
     # Start spinner in background
     start_spinner "$message" &
     SPINNER_PID=$!
 
     # Trap to cleanup spinner on interrupt
-    trap 'kill $SPINNER_PID 2>/dev/null; wait $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; exit 130' INT TERM
+    trap 'kill $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "\n${RED}✗${NC} ${message}"; exit 130' INT TERM
 
     # Execute command
     eval "$command"
