@@ -208,8 +208,8 @@ validate_environment() {
             ((errors++))
         fi
 
-        # Check for .csproj or .sln file
-        if ! ls "${abs_project_dir}"/*.csproj "${abs_project_dir}"/*.sln 1> /dev/null 2>&1; then
+        # Check for .csproj or .sln file (recursive search)
+        if ! find "$abs_project_dir" -maxdepth 2 \( -name "*.csproj" -o -name "*.sln" \) | grep -q .; then
             echo -e "${FAIL} No .csproj or .sln file found in: ${abs_project_dir}"
             ((errors++))
         fi
