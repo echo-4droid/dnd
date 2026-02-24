@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.5.2"
+declare -r VERSION="1.5.3"
 
 # Enable strict error handling
 set -euo pipefail
@@ -73,7 +73,7 @@ declare -g use_worktree=false
 handle_interrupt() {
     # Kill spinner and show ✗ for current operation
     if [[ -n "$SPINNER_PID" ]]; then
-        kill $SPINNER_PID 2>/dev/null
+        kill -9 $SPINNER_PID 2>/dev/null
         wait $SPINNER_PID 2>/dev/null
     fi
     echo -ne "\033[u\033[K"
@@ -467,44 +467,7 @@ start_spinner() {
 
         ((frame++))
         sleep "$PROGRESS_DELAY"
-    done &
-}
-
-# Stop spinner and show result
-# Arguments:
-#   $1 - PID of spinner process
-#   $2 - Message
-#   $3 - Success (true/false)
-stop_spinner() {
-    local pid=$1
-    local message="$2"
-    local success=$3
-
-    # Kill spinner process forcefully
-    kill -9 $pid 2>/dev/null
-    wait $pid 2>/dev/null
-
-    # Move cursor to end of steps and clear all lines
-    echo -ne "\033[u"  # Restore to spinner line
-    echo -ne "\033[K"  # Clear spinner line
-    for ((i=0; i<LOG_STEP_COUNT; i++)); do
-        echo -ne "\033[B\033[K"  # Move down, clear line
     done
-    # Return to spinner line
-    echo -ne "\033[${LOG_STEP_COUNT}A"
-
-    # Show result with progress bar at 100%
-    if [[ "$success" == "true" ]]; then
-        echo -ne "${GREEN}✓${NC} ${message}"
-        draw_progress_bar 100
-        echo
-    else
-        echo -ne "${RED}✗${NC} ${message}"
-        draw_progress_bar $PROGRESS_VALUE
-        echo
-    fi
-
-    LOG_STEP_COUNT=0
 }
 
 # Wrapper for running commands with progress animation
@@ -525,26 +488,36 @@ progress_wrapper() {
     export -f log_step
 
     # Start spinner in background
-    start_spinner "$message"
+    start_spinner "$message" &
     SPINNER_PID=$!
-
-    # Trap to cleanup spinner on interrupt
-    trap 'kill -9 $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "${RED}✗${NC} ${message}"; exit 130' INT TERM
 
     # Execute command
     eval "$command"
     local result=$?
 
-    # Reset trap
-    trap - INT TERM
-
     # Stop spinner and show result
+    kill -9 $SPINNER_PID 2>/dev/null
+    wait $SPINNER_PID 2>/dev/null
+
+    # Clear spinner line and steps
+    echo -ne "\033[u\033[K"
+    for ((i=0; i<LOG_STEP_COUNT; i++)); do
+        echo -ne "\033[B\033[K"
+    done
+    echo -ne "\033[${LOG_STEP_COUNT}A"
+
+    # Show result with progress bar at 100%
     if ((result == 0)); then
-        stop_spinner $SPINNER_PID "$message" "true"
+        echo -ne "${GREEN}✓${NC} ${message}"
+        draw_progress_bar 100
+        echo
     else
-        stop_spinner $SPINNER_PID "$message" "false"
+        echo -ne "${RED}✗${NC} ${message}"
+        draw_progress_bar $PROGRESS_VALUE
+        echo
     fi
 
+    LOG_STEP_COUNT=0
     SPINNER_PID=""
     return $result
 }
