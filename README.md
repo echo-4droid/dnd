@@ -154,25 +154,31 @@ source ~/.bashrc
 
 ### Рабочий процесс
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Deploy Workflow                          │
-├─────────────────────────────────────────────────────────────┤
-│  1. Validate Environment                                    │
-│  2. Request Password                                        │
-│  3. Validate SSH Credentials                                │
-│  4. Create Git Worktree (temporary)                         │
-│  5. dotnet publish (build)                                  │
-│  6. Archive application (zip)                               │
-│  7. Upload to server (scp)                                  │
-│  8. Create backup on server                                 │
-│  9. Stop service                                            │
-│  10. Deploy new version                                     │
-│  11. Start service                                          │
-│  12. Verify service status                                  │
-│  13. Cleanup backup                                         │
-│  14. Remove worktree                                        │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    A[Start] --> B[Validate Environment]
+    B --> C[Request Password]
+    C --> D[Validate SSH Credentials]
+    D --> E[Create Git Worktree]
+    E --> F[dotnet publish]
+    F --> G[Archive application]
+    G --> H[Upload to server]
+    H --> I[Create backup]
+    I --> J[Stop service]
+    J --> K[Deploy new version]
+    K --> L[Start service]
+    L --> M[Verify service status]
+    M --> N{Success?}
+    N -->|Yes| O[Cleanup backup]
+    N -->|No| P[Rollback]
+    O --> Q[Remove worktree]
+    P --> Q
+    Q --> R[End]
+    
+    style A fill:#4CAF50,color:#fff
+    style R fill:#4CAF50,color:#fff
+    style N fill:#FF9800,color:#fff
+    style P fill:#f44336,color:#fff
 ```
 
 ## 🔧 Конфигурация
