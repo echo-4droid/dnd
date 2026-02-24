@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.5"
+declare -r VERSION="1.4.6"
 
 # Enable strict error handling
 set -euo pipefail
@@ -92,7 +92,7 @@ handle_interrupt() {
             ;;
         "deploy")
             if [[ -n "$backup_path" ]]; then
-                log_info "Rolling back deployment..."
+                log_info "Rolling back deployment"
                 restore "$backup_path" || true
             fi
             ;;
@@ -261,7 +261,7 @@ setup_worktree() {
         "set_progress 10; git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' >> '${log_file}' 2>&1; set_progress 100"
     then
         log_error "Creating git worktree failed"
-        log_info "Cleaning up failed worktree..."
+        log_info "Cleaning up failed worktree"
         cleanup_worktree
         return 1
     fi
@@ -822,7 +822,7 @@ deploy() {
         return 1
     fi
 
-    trap 'log_error "Deployment failed. Initiating rollback ..."; restore "$backup_path"' ERR
+    trap 'log_error "Deployment failed. Initiating rollback"; restore "$backup_path"' ERR
 
     local command="systemctl stop ${service_name} || true \
         && mkdir -p ${app_path} \
