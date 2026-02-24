@@ -5,6 +5,13 @@
 # =============================================================================
 # Automatically installs all required dependencies for deploy.sh
 # Supports: Ubuntu, Debian, CentOS, RHEL, Fedora, WSL
+# 
+# Installs automatically:
+#   - curl, zip, ssh, sshpass
+# 
+# Checks and requires (not installed automatically):
+#   - git (version checked)
+#   - .NET SDK (version checked)
 # =============================================================================
 
 set -euo pipefail
@@ -119,16 +126,6 @@ install_packages() {
     fi
 }
 
-# Check and install git
-install_git() {
-    log_info "Checking git..."
-    if command_exists git; then
-        log_done "git already installed ($(git --version))"
-    else
-        install_packages git
-    fi
-}
-
 # Check and install zip
 install_zip() {
     log_info "Checking zip..."
@@ -179,6 +176,38 @@ install_curl() {
         log_done "curl already installed"
     else
         install_packages curl
+    fi
+}
+
+# Check for git (required, but not installed automatically)
+check_git() {
+    log_info "Checking git..."
+    if command_exists git; then
+        log_done "git already installed ($(git --version))"
+    else
+        log_fail "git is not installed!"
+        log_info "Please install git manually:"
+        log_info "  Ubuntu/Debian: sudo apt install git"
+        log_info "  CentOS/RHEL: sudo yum install git"
+        log_info "  Fedora: sudo dnf install git"
+        log_info "  Arch: sudo pacman -S git"
+        exit 1
+    fi
+}
+
+# Check for .NET SDK (required, but not installed automatically)
+check_dotnet() {
+    log_info "Checking .NET SDK..."
+    if command_exists dotnet; then
+        local version
+        version=$(dotnet --version)
+        log_done ".NET SDK already installed (version: $version)"
+    else
+        log_fail ".NET SDK is not installed!"
+        log_info "Please install .NET SDK manually:"
+        log_info "  Official installer: https://dotnet.microsoft.com/download"
+        log_info "  Or run: curl -sSL https://dot.net/v1/dotnet-install.sh | bash"
+        exit 1
     fi
 }
 
@@ -243,19 +272,26 @@ main() {
     echo "     deploy.sh Installation Script           "
     echo "=============================================="
     echo ""
-    
+
     check_root
     detect_package_manager
-    
+
     log_info "Installing dependencies..."
     echo ""
-    
+
     # Install core dependencies
     install_curl
-    install_git
     install_zip
     install_ssh
     install_sshpass
+
+    echo ""
+    log_info "Checking required dependencies..."
+    echo ""
+
+    # Check for git and .NET (not installed automatically)
+    check_git
+    check_dotnet
 
     # Create global alias
     echo ""
