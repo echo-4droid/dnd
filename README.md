@@ -311,6 +311,10 @@ tail -n 50 ~/.deploy/logs/deploy.log
 
 ## 📝 Changelog
 
+### Версия 1.4.7
+
+- ✅ Исправлена очистка worktree при прерывании — теперь используется прямой вызов git без progress_wrapper
+
 ### Версия 1.4.6
 
 - ✅ Убраны все "..." из сообщений (Rolling back deployment, Cleaning up failed worktree, Deployment failed)
@@ -401,4 +405,4 @@ MIT License
 
 ---
 
-*Версия документации: 1.4.6 | Последнее обновление: 2026-02-24*
+*Версия документации: 1.4.7 | Последнее обновление: 2026-02-24*

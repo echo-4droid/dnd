@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.6"
+declare -r VERSION="1.4.7"
 
 # Enable strict error handling
 set -euo pipefail
@@ -279,8 +279,7 @@ cleanup_worktree() {
 
     # Remove worktree (this also removes the temporary branch)
     if [ -d "$worktree_path" ]; then
-        progress_wrapper "Removing git worktree" \
-            "set_progress 10; git -C '${git_root_dir}' worktree remove '${worktree_path}' --force 2>&1; set_progress 100"
+        git -C "${git_root_dir}" worktree remove "${worktree_path}" --force >> "${log_file}" 2>&1
 
         if [ $? -ne 0 ]; then
             log_error "Removing git worktree failed"
