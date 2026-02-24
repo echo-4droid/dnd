@@ -83,59 +83,11 @@ command_exists() {
     command -v "$1" &> /dev/null
 }
 
-# Install .NET SDK
-install_dotnet() {
-    log_info "Checking .NET SDK..."
-    
-    if command_exists dotnet; then
-        local version
-        version=$(dotnet --version)
-        log_done ".NET SDK already installed (version: $version)"
-        return 0
-    fi
-    
-    log_info "Installing .NET SDK..."
-    
-    # Download and run Microsoft's install script
-    local install_script="/tmp/dotnet-install.sh"
-    
-    if command_exists curl; then
-        curl -sSL "https://dot.net/v1/dotnet-install.sh" -o "$install_script"
-    elif command_exists wget; then
-        wget -q "https://dot.net/v1/dotnet-install.sh" -O "$install_script"
-    else
-        log_fail "Neither curl nor wget found. Please install one of them first."
-        return 1
-    fi
-    
-    chmod +x "$install_script"
-    
-    # Install .NET SDK to default location
-    if "$install_script" --channel 8.0; then
-        log_done ".NET SDK 8.0 installed successfully"
-        
-        # Add to PATH if not already present
-        if ! grep -q 'DOTNET_ROOT' ~/.bashrc; then
-            echo "" >> ~/.bashrc
-            echo "# .NET SDK" >> ~/.bashrc
-            echo 'export DOTNET_ROOT="$HOME/.dotnet"' >> ~/.bashrc
-            echo 'export PATH="$PATH:$DOTNET_ROOT"' >> ~/.bashrc
-            log_info "Added .NET to PATH in ~/.bashrc"
-            log_info "Run 'source ~/.bashrc' or restart your terminal to use dotnet"
-        fi
-    else
-        log_fail "Failed to install .NET SDK"
-        return 1
-    fi
-    
-    rm -f "$install_script"
-}
-
 # Install system packages
 install_packages() {
     local packages=("$@")
     local missing=()
-    
+
     for pkg in "${packages[@]}"; do
         if ! command_exists "$pkg"; then
             missing+=("$pkg")
@@ -143,20 +95,20 @@ install_packages() {
             log_done "$pkg already installed"
         fi
     done
-    
+
     if [ ${#missing[@]} -eq 0 ]; then
         log_done "All packages are already installed"
         return 0
     fi
-    
+
     log_info "Installing missing packages: ${missing[*]}"
-    
+
     # Update package list
     log_info "Updating package list..."
     if ! eval "$PKG_UPDATE" &> /dev/null; then
         log_warn "Failed to update package list, continuing anyway..."
     fi
-    
+
     # Install packages
     if eval "$PKG_INSTALL" "${missing[@]}"; then
         log_done "Successfully installed: ${missing[*]}"
@@ -193,7 +145,6 @@ install_sshpass() {
     if command_exists sshpass; then
         log_done "sshpass already installed"
     else
-        # sshpass may not be available in default repos on some systems
         if ! install_packages sshpass; then
             log_warn "sshpass not found in repositories."
             log_info "You may need to install it manually:"
@@ -305,15 +256,11 @@ main() {
     install_zip
     install_ssh
     install_sshpass
-    
-    # Install .NET SDK (optional but recommended)
-    echo ""
-    install_dotnet
-    
+
     # Create global alias
     echo ""
     create_alias
-    
+
     # Print summary
     print_summary
 }

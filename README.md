@@ -45,9 +45,9 @@
 
 ## 🚀 Установка
 
-### Быстрая установка (рекомендуется)
+### Автоматическая установка
 
-Автоматическая установка всех зависимостей:
+Скрипт установит все зависимости и создаст глобальный алиас `deploy`:
 
 ```bash
 # Скачать и запустить скрипт установки
@@ -59,102 +59,42 @@ wget -qO- https://raw.githubusercontent.com/your-username/dd/main/install.sh | b
 
 Скрипт автоматически:
 - Определит вашу ОС и пакетный менеджер
-- Установит все необходимые зависимости
-- Настроит глобальный алиас `deploy`
-- Установит .NET SDK (если не установлен)
+- Установит все необходимые зависимости (git, zip, sshpass, ssh, curl)
+- Создаст symlink в `/usr/local/bin/deploy`
+- Сделает скрипт исполняемым
 
 ### Ручная установка
 
-#### 1. Клонирование репозитория
-
 ```bash
+# Клонировать репозиторий
 git clone <repository-url>
 cd dd
-```
 
-#### 2. Запуск скрипта установки
-
-```bash
+# Запустить скрипт установки
 chmod +x install.sh
 ./install.sh
 ```
 
-#### 3. Проверка установки
+### Проверка установки
+
+После установки скрипт создаёт глобальный алиас `deploy`:
 
 ```bash
+# Проверить версию
 deploy --version
+
+# Показать справку
 deploy --help
-```
-
-### Ручная установка зависимостей
-
-Если вы предпочитаете установить зависимости вручную:
-
-#### Ubuntu/Debian
-
-```bash
-sudo apt update
-sudo apt install -y zip sshpass git curl
-```
-
-#### CentOS/RHEL
-
-```bash
-sudo yum install -y zip sshpass git curl
-```
-
-#### Fedora
-
-```bash
-sudo dnf install -y zip sshpass git curl
-```
-
-#### Arch Linux
-
-```bash
-sudo pacman -S zip sshpass git curl
-```
-
-#### Установка .NET SDK
-
-```bash
-# Скачать и запустить скрипт установки .NET
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash
-
-# Добавить в PATH
-export DOTNET_ROOT="$HOME/.dotnet"
-export PATH="$PATH:$DOTNET_ROOT"
-```
-
-Или следуйте официальной инструкции: https://dotnet.microsoft.com/download
-
-### Глобальная установка (опционально)
-
-После установки скрипт автоматически создаст symlink в `/usr/local/bin/deploy`.
-
-Или вручную:
-
-```bash
-# Создать symlink
-sudo ln -s "$(pwd)/deploy.sh" /usr/local/bin/deploy
-
-# Проверка
-deploy --version
-```
-
-Или добавьте алиас в `~/.bashrc`:
-
-```bash
-echo "alias deploy='$(pwd)/deploy.sh'" >> ~/.bashrc
-source ~/.bashrc
 ```
 
 ## 📖 Использование
 
 ### Быстрый старт
 
+После установки используйте команду `deploy`:
+
 ```bash
-./deploy.sh -U user -H 192.168.1.100 -p 22 \
+deploy -U user -H 192.168.1.100 -p 22 \
     -D path/to/project \
     -d /var/www/myapp \
     -s myapp.service
@@ -180,7 +120,7 @@ source ~/.bashrc
 #### Базовый деплой
 
 ```bash
-./deploy.sh -U admin -H example.com -p 22 \
+deploy -U admin -H example.com -p 22 \
     -D MyApp \
     -d /opt/myapp \
     -s myapp
@@ -189,7 +129,7 @@ source ~/.bashrc
 #### Деплой с указанием окружения
 
 ```bash
-./deploy.sh -U admin -H example.com -p 22 \
+deploy -U admin -H example.com -p 22 \
     -D MyApp \
     -d /opt/myapp \
     -s myapp \
@@ -199,7 +139,7 @@ source ~/.bashrc
 #### Деплой с регионом
 
 ```bash
-./deploy.sh -U admin -H example.com -p 22 \
+deploy -U admin -H example.com -p 22 \
     -D MyApp \
     -d /opt/myapp \
     -s myapp \
