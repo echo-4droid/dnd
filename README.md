@@ -45,39 +45,94 @@
 
 ## 🚀 Установка
 
-### 1. Клонирование репозитория
+### Быстрая установка (рекомендуется)
+
+Автоматическая установка всех зависимостей:
+
+```bash
+# Скачать и запустить скрипт установки
+curl -fsSL https://raw.githubusercontent.com/your-username/dd/main/install.sh | bash
+
+# Или через wget
+wget -qO- https://raw.githubusercontent.com/your-username/dd/main/install.sh | bash
+```
+
+Скрипт автоматически:
+- Определит вашу ОС и пакетный менеджер
+- Установит все необходимые зависимости
+- Настроит глобальный алиас `deploy`
+- Установит .NET SDK (если не установлен)
+
+### Ручная установка
+
+#### 1. Клонирование репозитория
 
 ```bash
 git clone <repository-url>
 cd dd
 ```
 
-### 2. Установка зависимостей
+#### 2. Запуск скрипта установки
+
+```bash
+chmod +x install.sh
+./install.sh
+```
+
+#### 3. Проверка установки
+
+```bash
+deploy --version
+deploy --help
+```
+
+### Ручная установка зависимостей
+
+Если вы предпочитаете установить зависимости вручную:
 
 #### Ubuntu/Debian
 
 ```bash
 sudo apt update
-sudo apt install -y zip sshpass git
+sudo apt install -y zip sshpass git curl
 ```
 
 #### CentOS/RHEL
 
 ```bash
-sudo yum install -y zip sshpass git
+sudo yum install -y zip sshpass git curl
 ```
 
-#### Проверка .NET SDK
+#### Fedora
 
 ```bash
-dotnet --version
+sudo dnf install -y zip sshpass git curl
 ```
 
-Если не установлен, следуйте инструкции: https://dotnet.microsoft.com/download
+#### Arch Linux
 
-### 3. Глобальная установка (опционально)
+```bash
+sudo pacman -S zip sshpass git curl
+```
 
-Для использования скрипта из любого каталога:
+#### Установка .NET SDK
+
+```bash
+# Скачать и запустить скрипт установки .NET
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash
+
+# Добавить в PATH
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$PATH:$DOTNET_ROOT"
+```
+
+Или следуйте официальной инструкции: https://dotnet.microsoft.com/download
+
+### Глобальная установка (опционально)
+
+После установки скрипт автоматически создаст symlink в `/usr/local/bin/deploy`.
+
+Или вручную:
 
 ```bash
 # Создать symlink
