@@ -32,6 +32,7 @@ declare -a required_tools=("dotnet" "zip" "sshpass" "ssh" "scp" "git")
 declare -g CURRENT_OPERATION="none"
 declare -g BACKUP_PATH=""
 declare -g SERVICE_NAME=""
+declare -g ABSOLUTE_PROJECT_DIR=""
 
 # Git worktree variables
 declare -g GIT_ROOT_DIR=""
@@ -49,12 +50,12 @@ handle_interrupt() {
 
     case $CURRENT_OPERATION in
         "publish")
-            if [[ ! -z "$absolute_project_dir" ]]; then
+            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
                 local log_file="${LOG_DIR}/publish.log"
 
                 (
                     progress_wrapper "Cleaning up publish artifacts" \
-                        "if [ -d \"${absolute_project_dir}/bin/publish\" ]; then rm -r \"${absolute_project_dir}/bin/publish\"; fi >> '${log_file}' 2>&1"
+                        "if [ -d \"${ABSOLUTE_PROJECT_DIR}/bin/publish\" ]; then rm -r \"${ABSOLUTE_PROJECT_DIR}/bin/publish\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up publish artifacts failed"
@@ -67,12 +68,12 @@ handle_interrupt() {
             fi
             ;;
         "archivate")
-            if [[ ! -z "$absolute_project_dir" ]]; then
+            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
                 local log_file="${LOG_DIR}/archivate.log"
 
                 (
                     progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                        "if [ -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\" ]; then rm -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up archive failed"
@@ -85,12 +86,12 @@ handle_interrupt() {
             fi
             ;;
         "upload")
-            if [[ ! -z "$absolute_project_dir" ]]; then
-                local log_file="${LOG_DIR}/archivate.log"
+            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
+                local log_file="${LOG_DIR}/upload.log"
 
                 (
                     progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                        "if [ -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\" ]; then rm -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up archive failed"
@@ -122,8 +123,8 @@ handle_interrupt() {
             ;;
     esac
 
-    # Cleanup worktree on interrupt
-    if [ "$USE_WORKTREE" = true ]; then
+    # Cleanup worktree on interrupt (check both flag and path)
+    if [ "$USE_WORKTREE" = true ] || [ -n "$WORKTREE_PATH" ]; then
         cleanup_worktree
     fi
 
@@ -133,6 +134,68 @@ handle_interrupt() {
 
 init_signals() {
     trap handle_interrupt SIGINT SIGTERM
+}
+
+# =============================================================================
+# Environment Validation
+# =============================================================================
+
+validate_environment() {
+    local errors=0
+
+    # Validate SSH credentials
+    if [ -z "$user" ]; then
+        echo -e "${FAIL} User (-U) is required"
+        ((errors++))
+    fi
+
+    if [ -z "$host" ]; then
+        echo -e "${FAIL} Host (-H) is required"
+        ((errors++))
+    fi
+
+    if [ -z "$port" ]; then
+        echo -e "${FAIL} Port (-p) is required"
+        ((errors++))
+    fi
+
+    if [ -z "$project_dir" ]; then
+        echo -e "${FAIL} Project directory (-D) is required"
+        ((errors++))
+    fi
+
+    if [ -z "$app_path" ]; then
+        echo -e "${FAIL} Application path (-d) is required"
+        ((errors++))
+    fi
+
+    if [ -z "$service_name" ]; then
+        echo -e "${FAIL} Service name (-s) is required"
+        ((errors++))
+    fi
+
+    # Validate project directory exists
+    if [ -n "$project_dir" ]; then
+        local abs_project_dir="${SCRIPT_DIR}/${project_dir}"
+        if [ ! -d "$abs_project_dir" ]; then
+            echo -e "${FAIL} Project directory does not exist: ${abs_project_dir}"
+            ((errors++))
+        fi
+
+        # Check for .csproj or .sln file
+        if ! ls "${abs_project_dir}"/*.csproj "${abs_project_dir}"/*.sln 1> /dev/null 2>&1; then
+            echo -e "${FAIL} No .csproj or .sln file found in: ${abs_project_dir}"
+            ((errors++))
+        fi
+    fi
+
+    if [ $errors -gt 0 ]; then
+        echo -e "${FAIL} Validation failed with ${errors} error(s)"
+        return 1
+    fi
+
+    echo -e "${DONE} Environment validation passed"
+    return 0
 }
 
 # =============================================================================
@@ -193,37 +256,30 @@ setup_worktree() {
     # Get current branch name
     local current_branch="$(git -C "$GIT_ROOT_DIR" rev-parse --abbrev-ref HEAD)"
 
-    # Create worktree without copying entire repository (--no-checkout for minimal setup)
+    # Check if worktree path already exists (from previous failed run)
+    if [ -d "$WORKTREE_PATH" ]; then
+        echo -e "${INFO} Worktree path already exists, removing..."
+        git -C "$GIT_ROOT_DIR" worktree remove "$WORKTREE_PATH" --force 2>> "$log_file" || {
+            echo -e "${FAIL} Failed to remove existing worktree"
+            USE_WORKTREE=false
+            return 1
+        }
+    fi
+
+    # Create worktree and checkout files directly (without --no-checkout)
     (
         progress_wrapper "Creating git worktree" \
-            "git -C '${GIT_ROOT_DIR}' worktree add --no-checkout '${WORKTREE_PATH}' 2>&1"
+            "git -C '${GIT_ROOT_DIR}' worktree add -b '${WORKTREE_BRANCH}' '${WORKTREE_PATH}' '${current_branch}' 2>&1"
 
         if [ $? -ne 0 ]; then
             echo -e "${FAIL} Creating git worktree failed"
             exit 1
         fi
-    ) || exit 1
-
-    # Create and checkout temporary branch in worktree
-    (
-        cd "$WORKTREE_PATH" || exit 1
-
-        # Checkout files from current branch
-        git checkout "$current_branch" -- . >> "$log_file" 2>&1
-
-        if [ $? -ne 0 ]; then
-            echo -e "${FAIL} Checking out files in worktree failed"
-            exit 1
-        fi
-
-        # Create temporary branch
-        git checkout -b "$WORKTREE_BRANCH" >> "$log_file" 2>&1
-
-        if [ $? -ne 0 ]; then
-            echo -e "${FAIL} Creating temporary branch failed"
-            exit 1
-        fi
-    ) || exit 1
+    ) || {
+        echo -e "${INFO} Cleaning up failed worktree..."
+        cleanup_worktree
+        return 1
+    }
 
     echo -e "${DONE} Git worktree created at ${WORKTREE_PATH}"
     echo -e "${INFO} Temporary branch: ${WORKTREE_BRANCH}"
@@ -404,10 +460,10 @@ publish() {
 
     CURRENT_OPERATION="publish"
 
-    local absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
 
     (
-        cd "$absolute_project_dir" || { echo -e "${FAIL} Invalid project directory: ${absolute_project_dir}"; exit 1; }
+        cd "$ABSOLUTE_PROJECT_DIR" || { echo -e "${FAIL} Invalid project directory: ${ABSOLUTE_PROJECT_DIR}"; exit 1; }
 
         progress_wrapper "Building and publishing project ${project_dir}" \
             "dotnet publish -c Release -r linux-x64 -o bin/publish --self-contained >> '${log_file}' 2>&1"
@@ -435,10 +491,10 @@ archivate() {
 
     CURRENT_OPERATION="archivate"
 
-    local absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
 
     (
-        cd "${absolute_project_dir}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
+        cd "${ABSOLUTE_PROJECT_DIR}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
 
         if [ -n "$environment" ]; then
             local keep_files=("./appsettings.json" "./appsettings.${environment}.json")
@@ -495,15 +551,15 @@ archivate() {
 
 upload() {
     local log_file="${LOG_DIR}/upload.log"
-    local absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
-    local archive="${absolute_project_dir}/bin/app.zip"
+    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
+    local archive="${ABSOLUTE_PROJECT_DIR}/bin/app.zip"
 
     [ ! -f "$archive" ] && { echo -e "${FAIL} Archive not found: ${archive}"; return 1; }
 
     CURRENT_OPERATION="upload"
 
     (
-        cd "${absolute_project_dir}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
+        cd "${ABSOLUTE_PROJECT_DIR}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
 
         progress_wrapper "Uploading archive to ${host}" \
             "sshpass -p '${password}' scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P '${port}' '${archive}' '${user}@${host}:/home/${user}' >> '${log_file}' 2>&1"
@@ -728,19 +784,17 @@ main() {
     parse_arguments "$@"
     init_logging
 
-    # Setup git worktree before deployment
-    setup_worktree
-
-    # Change to worktree directory if available
-    if [ "$USE_WORKTREE" = true ] && [ -n "$WORKTREE_PATH" ]; then
-        cd "$WORKTREE_PATH"
-        echo -e "${INFO} Working from worktree: ${WORKTREE_PATH}"
+    # Validate environment before requesting password
+    if ! validate_environment; then
+        exit 1
     fi
 
+    # Request password first (before any operations)
     read -s -p 'Password: ' password
 
     echo
 
+    # Validate SSH credentials before creating worktree
     (
         progress_wrapper "Validating credentials" \
             "sshpass -p '${password}' ssh -T \
@@ -757,6 +811,15 @@ main() {
     ) || exit 1
 
     echo
+
+    # Setup git worktree after credentials validation
+    setup_worktree
+
+    # Change to worktree directory if available
+    if [ "$USE_WORKTREE" = true ] && [ -n "$WORKTREE_PATH" ]; then
+        cd "$WORKTREE_PATH"
+        echo -e "${INFO} Working from worktree: ${WORKTREE_PATH}"
+    fi
 
     echo -e "${NONE} Deployment parameters:"
     echo -e "  Host: \t ${host}"
