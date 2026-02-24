@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.5.1"
+declare -r VERSION="1.5.2"
 
 # Enable strict error handling
 set -euo pipefail
@@ -467,7 +467,7 @@ start_spinner() {
 
         ((frame++))
         sleep "$PROGRESS_DELAY"
-    done
+    done &
 }
 
 # Stop spinner and show result
@@ -480,11 +480,9 @@ stop_spinner() {
     local message="$2"
     local success=$3
 
-    # Kill spinner process
-    if kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null 2>&1
-    fi
+    # Kill spinner process forcefully
+    kill -9 $pid 2>/dev/null
+    wait $pid 2>/dev/null
 
     # Move cursor to end of steps and clear all lines
     echo -ne "\033[u"  # Restore to spinner line
@@ -527,11 +525,11 @@ progress_wrapper() {
     export -f log_step
 
     # Start spinner in background
-    start_spinner "$message" &
+    start_spinner "$message"
     SPINNER_PID=$!
 
     # Trap to cleanup spinner on interrupt
-    trap 'kill $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "\n${RED}✗${NC} ${message}"; exit 130' INT TERM
+    trap 'kill -9 $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "${RED}✗${NC} ${message}"; exit 130' INT TERM
 
     # Execute command
     eval "$command"
