@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.9"
+declare -r VERSION="1.5.0"
 
 # Enable strict error handling
 set -euo pipefail
@@ -43,6 +43,7 @@ declare -r INDENT="   "
 # Global progress variable
 declare -g PROGRESS_VALUE=0
 declare -g SPINNER_PID=""
+declare -g LOG_STEP_COUNT=0
 
 # Progress update function (exported for use in eval)
 set_progress() {
@@ -79,6 +80,11 @@ handle_interrupt() {
     log_error "Script interrupted"
 
     case $current_operation in
+        "worktree")
+            if [ "$use_worktree" = true ] || [ -n "$worktree_path" ]; then
+                cleanup_worktree
+            fi
+            ;;
         "publish")
             if [[ -n "$absolute_project_dir" && -d "${absolute_project_dir}/bin/publish" ]]; then
                 rm -r "${absolute_project_dir}/bin/publish" 2>/dev/null
@@ -96,11 +102,6 @@ handle_interrupt() {
             fi
             ;;
     esac
-
-    # Cleanup worktree on interrupt (check both flag and path)
-    if [ "$use_worktree" = true ] || [ -n "$worktree_path" ]; then
-        cleanup_worktree
-    fi
 
     exit 1
 }
@@ -128,55 +129,72 @@ check_dependencies() {
 
 validate_environment() {
     local errors=0
+    local log_file="${LOG_DIR}/validate.log"
 
     # Validate SSH credentials
-    if [ -z "$user" ]; then
-        log_error "User (-U) is required"
-        ((errors++))
-    fi
-
-    if [ -z "$host" ]; then
-        log_error "Host (-H) is required"
-        ((errors++))
-    fi
-
-    if [ -z "$port" ]; then
-        log_error "Port (-p) is required"
-        ((errors++))
-    fi
-
-    if [ -z "$project_dir" ]; then
-        log_error "Project directory (-D) is required"
-        ((errors++))
-    fi
-
-    if [ -z "$app_path" ]; then
-        log_error "Application path (-d) is required"
-        ((errors++))
-    fi
-
-    if [ -z "$service_name" ]; then
-        log_error "Service name (-s) is required"
-        ((errors++))
-    fi
-
-    # Validate project directory exists
-    if [ -n "$project_dir" ]; then
-        local abs_project_dir="${WORK_DIR}/${project_dir}"
-        if [ ! -d "$abs_project_dir" ]; then
-            log_error "Project directory does not exist: ${abs_project_dir}"
-            ((errors++))
+    progress_wrapper "Validating environment" "
+        set_progress 10
+        log_step 'Checking user...'
+        if [ -z '\$user' ]; then
+            echo 'ERROR: User (-U) is required' >> '\$log_file'
+            exit 1
         fi
-
-        # Check for .csproj file
-        if ! ls "$abs_project_dir"/*.csproj 2>/dev/null | grep -q .; then
-            log_error "No .csproj file found in: ${abs_project_dir}"
-            ((errors++))
+        set_progress 20
+        
+        log_step 'Checking host...'
+        if [ -z '\$host' ]; then
+            echo 'ERROR: Host (-H) is required' >> '\$log_file'
+            exit 1
         fi
-    fi
+        set_progress 40
+        
+        log_step 'Checking port...'
+        if [ -z '\$port' ]; then
+            echo 'ERROR: Port (-p) is required' >> '\$log_file'
+            exit 1
+        fi
+        set_progress 50
+        
+        log_step 'Checking project directory...'
+        if [ -z '\$project_dir' ]; then
+            echo 'ERROR: Project directory (-D) is required' >> '\$log_file'
+            exit 1
+        fi
+        set_progress 60
+        
+        log_step 'Checking application path...'
+        if [ -z '\$app_path' ]; then
+            echo 'ERROR: Application path (-d) is required' >> '\$log_file'
+            exit 1
+        fi
+        set_progress 70
+        
+        log_step 'Checking service name...'
+        if [ -z '\$service_name' ]; then
+            echo 'ERROR: Service name (-s) is required' >> '\$log_file'
+            exit 1
+        fi
+        set_progress 80
+        
+        log_step 'Checking project directory exists...'
+        local abs_project_dir='\${WORK_DIR}/\${project_dir}'
+        if [ ! -d \"\$abs_project_dir\" ]; then
+            echo \"ERROR: Project directory does not exist: \$abs_project_dir\" >> '\$log_file'
+            exit 1
+        fi
+        set_progress 90
+        
+        log_step 'Checking .csproj file...'
+        if ! ls \"\$abs_project_dir\"/*.csproj 2>/dev/null | grep -q .; then
+            echo \"ERROR: No .csproj file found in: \$abs_project_dir\" >> '\$log_file'
+            exit 1
+        fi
+        set_progress 100
+    "
 
-    if [ $errors -gt 0 ]; then
-        log_error "Validation failed with ${errors} error(s)"
+    if [ $? -ne 0 ]; then
+        log_error "Validation failed"
+        show_log_error "$log_file" 15
         return 1
     fi
 
@@ -407,12 +425,16 @@ log_error() {
 
 # Log intermediate step (doesn't interfere with spinner)
 log_step() {
-    # Save cursor position (where spinner is)
+    # Save cursor position (spinner line)
     echo -ne "\033[s"
-    # Print step with indent (spinner continues updating above)
+    # Move cursor to end (after all steps) and print step
+    echo -ne "\033[u"  # Restore to spinner line
+    echo  # Move to new line below spinner
     echo -e "${INDENT}  $1"
-    # Restore cursor position (return to spinner)
-    echo -ne "\033[u"
+    # Increment step counter
+    ((LOG_STEP_COUNT++))
+    # Return cursor to spinner line (move up LOG_STEP_COUNT lines)
+    echo -ne "\033[${LOG_STEP_COUNT}A\033[u"
 }
 
 # =============================================================================
@@ -495,6 +517,13 @@ stop_spinner() {
     # Restore cursor and clear line
     echo -ne "\033[u\033[K"
 
+    # Clear all step lines below
+    for ((i=0; i<LOG_STEP_COUNT; i++)); do
+        echo -ne "\033[B\033[K"  # Move down, clear line
+    done
+    # Return to spinner line
+    echo -ne "\033[${LOG_STEP_COUNT}A"
+
     # Show result with progress bar at 100%
     if [[ "$success" == "true" ]]; then
         echo -ne "${GREEN}✓${NC} ${message}"
@@ -504,6 +533,8 @@ stop_spinner() {
         echo -ne "${RED}✗${NC} ${message}"
         echo
     fi
+
+    LOG_STEP_COUNT=0
 }
 
 # Wrapper for running commands with progress animation
@@ -515,8 +546,9 @@ progress_wrapper() {
     local message="$1"
     local command="$2"
 
-    # Reset progress
+    # Reset progress and step counter
     PROGRESS_VALUE=0
+    LOG_STEP_COUNT=0
 
     # Export function for use in eval
     export -f set_progress
