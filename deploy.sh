@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.4"
+declare -r VERSION="1.4.5"
 
 # Enable strict error handling
 set -euo pipefail
@@ -459,32 +459,24 @@ draw_progress_bar() {
 start_spinner() {
     local message="$1"
     local frame=0
-    
+
     # Save cursor position
     echo -ne "\033[s"
-    
+
     while true; do
         # Read progress from global variable
         local progress=$PROGRESS_VALUE
-        
+
         # Restore cursor and clear line
         echo -ne "\033[u\033[K"
-        
+
         # Draw spinner and message
         draw_spinner $frame "$message"
-        
-        # Draw padding dots to align progress bar
-        local msg_len=${#message}
-        local dots_needed=$(( (40 - msg_len) / 3 ))
-        ((dots_needed < 1)) && dots_needed=1
-        for ((i=0; i<dots_needed; i++)); do echo -ne "..."; done
+
+        # Draw progress bar
         echo -ne " "
-        
-        # Draw progress bar only if progress changed
-        if ((progress > 0)); then
-            draw_progress_bar $progress
-        fi
-        
+        draw_progress_bar $progress
+
         ((frame++))
         sleep "$PROGRESS_DELAY"
     done
@@ -499,21 +491,24 @@ stop_spinner() {
     local pid=$1
     local message="$2"
     local success=$3
-    
+
     # Kill spinner process
     if kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
     fi
-    
+
     # Restore cursor and clear line
     echo -ne "\033[u\033[K"
-    
-    # Show result
+
+    # Show result with progress bar at 100%
     if [[ "$success" == "true" ]]; then
-        echo -e "${GREEN}✓${NC} ${message}"
+        echo -ne "${GREEN}✓${NC} ${message}"
+        draw_progress_bar 100
+        echo
     else
-        echo -e "${RED}✗${NC} ${message}"
+        echo -ne "${RED}✗${NC} ${message}"
+        echo
     fi
 }
 
@@ -920,21 +915,6 @@ main() {
     if [ "$use_worktree" = true ] && [ -n "$worktree_path" ]; then
         cd "$worktree_path"
     fi
-
-    log_info "Deployment parameters:"
-    echo "   Host:    ${host}"
-    echo "   Port:    ${port}"
-    echo "   User:    ${user}"
-    echo "   App:     ${service_name} | ${app_path} | ${project_dir}"
-
-    if [ -n "$environment" ]; then
-        echo "   Environment: ${environment}"
-    fi
-
-    if [ -n "$rollup_region" ]; then
-        echo "   Rollup Region: ${rollup_region}"
-    fi
-    echo
 
     publish
     archivate
