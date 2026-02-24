@@ -5,14 +5,15 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.1.0"
+declare -r VERSION="1.2.0"
 
 # Enable strict error handling
 set -euo pipefail
 
 # Get script directory and set absolute paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOG_DIR="${SCRIPT_DIR}/logs"
+WORK_DIR="$(pwd)"
+LOG_DIR="${HOME}/.deploy/logs"
 
 # =============================================================================
 # Constants
@@ -201,7 +202,7 @@ validate_environment() {
 
     # Validate project directory exists
     if [ -n "$project_dir" ]; then
-        local abs_project_dir="${SCRIPT_DIR}/${project_dir}"
+        local abs_project_dir="${WORK_DIR}/${project_dir}"
         if [ ! -d "$abs_project_dir" ]; then
             echo -e "${FAIL} Project directory does not exist: ${abs_project_dir}"
             ((errors++))
@@ -503,7 +504,7 @@ progress_wrapper() {
 # =============================================================================
 
 # Build and publish .NET application
-# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR
+# Uses global variables: project_dir, WORK_DIR, LOG_DIR
 # Sets: current_operation, absolute_project_dir
 publish() {
     local log_file="${LOG_DIR}/publish.log"
@@ -512,7 +513,7 @@ publish() {
 
     current_operation="publish"
 
-    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    absolute_project_dir="${WORK_DIR}/${project_dir}"
 
     (
         cd "$absolute_project_dir" || { echo -e "${FAIL} Invalid project directory: ${absolute_project_dir}"; exit 1; }
@@ -537,7 +538,7 @@ publish() {
 # =============================================================================
 
 # Archive application for deployment
-# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR, environment, rollup_region
+# Uses global variables: project_dir, WORK_DIR, LOG_DIR, environment, rollup_region
 # Sets: current_operation, absolute_project_dir
 archivate() {
     local log_file="${LOG_DIR}/archivate.log"
@@ -546,7 +547,7 @@ archivate() {
 
     current_operation="archivate"
 
-    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    absolute_project_dir="${WORK_DIR}/${project_dir}"
 
     (
         cd "${absolute_project_dir}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
@@ -605,11 +606,11 @@ archivate() {
 # =============================================================================
 
 # Upload archive to server
-# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR, host, port, user, password
+# Uses global variables: project_dir, WORK_DIR, LOG_DIR, host, port, user, password
 # Sets: current_operation, absolute_project_dir
 upload() {
     local log_file="${LOG_DIR}/upload.log"
-    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    absolute_project_dir="${WORK_DIR}/${project_dir}"
     local archive="${absolute_project_dir}/bin/app.zip"
 
     [ ! -f "$archive" ] && { echo -e "${FAIL} Archive not found: ${archive}"; return 1; }

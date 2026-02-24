@@ -70,18 +70,6 @@ wget -qO- https://raw.githubusercontent.com/your-username/dd/main/install.sh | b
 
 **Важно:** Скрипт завершится с ошибкой, если не установлены `git` или `.NET SDK`.
 
-### Ручная установка
-
-```bash
-# Клонировать репозиторий
-git clone <repository-url>
-cd dd
-
-# Запустить скрипт установки
-chmod +x install.sh
-./install.sh
-```
-
 ### Проверка установки
 
 После установки скрипт создаёт глобальный алиас `deploy`:
@@ -191,19 +179,27 @@ flowchart TD
 dd/
 ├── deploy.sh          # Основной скрипт
 ├── README.md          # Документация
-├── logs/              # Логи операций
-│   ├── publish.log
-│   ├── archivate.log
-│   ├── upload.log
-│   ├── deploy.log
-│   ├── backup.log
-│   ├── restore.log
-│   └── worktree.log
 └── <project>/         # Ваш .NET проект
     ├── MyApp.csproj
     ├── Program.cs
     └── bin/
         └── app.zip    # Созданный архив
+```
+
+### Логи
+
+Операции логируются в `~/.deploy/logs/`:
+
+```
+~/.deploy/logs/
+├── publish.log
+├── archivate.log
+├── upload.log
+├── deploy.log
+├── backup.log
+├── restore.log
+├── cleanup.log
+└── worktree.log
 ```
 
 ### Файлы конфигурации приложения
@@ -234,14 +230,14 @@ dd/
 
 ## 📊 Логи
 
-Все операции логируются в `logs/`:
+Все операции логируются в `~/.deploy/logs/`:
 
 ```bash
 # Просмотр последнего деплоя
-tail -f logs/deploy.log
+tail -f ~/.deploy/logs/deploy.log
 
 # Просмотр всех логов
-ls -la logs/
+ls -la ~/.deploy/logs/
 ```
 
 ## 🐛 Troubleshooting
@@ -294,6 +290,9 @@ ssh user@host "systemctl status myapp.service"
 
 # Просмотр логов сервиса
 ssh user@host "journalctl -u myapp.service -n 50"
+
+# Просмотр логов деплоя
+tail -n 50 ~/.deploy/logs/deploy.log
 ```
 
 ## 🤝 Вклад в проект
