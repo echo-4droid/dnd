@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.2.0"
+declare -r VERSION="1.3.0"
 
 # Enable strict error handling
 set -euo pipefail
