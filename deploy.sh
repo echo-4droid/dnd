@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.7"
+declare -r VERSION="1.4.8"
 
 # Enable strict error handling
 set -euo pipefail
@@ -77,7 +77,7 @@ handle_interrupt() {
         wait $SPINNER_PID 2>/dev/null
     fi
     echo -ne "\033[u\033[K"
-    log_error "Script interrupted by user!"
+    log_error "Script interrupted"
 
     case $current_operation in
         "publish")
@@ -279,7 +279,8 @@ cleanup_worktree() {
 
     # Remove worktree (this also removes the temporary branch)
     if [ -d "$worktree_path" ]; then
-        git -C "${git_root_dir}" worktree remove "${worktree_path}" --force >> "${log_file}" 2>&1
+        progress_wrapper "Removing git worktree" \
+            "set_progress 10; git -C '${git_root_dir}' worktree remove '${worktree_path}' --force >> '${log_file}' 2>&1; set_progress 100"
 
         if [ $? -ne 0 ]; then
             log_error "Removing git worktree failed"
@@ -530,9 +531,15 @@ progress_wrapper() {
     start_spinner "$message" &
     SPINNER_PID=$!
 
+    # Trap to cleanup spinner on interrupt
+    trap 'kill $SPINNER_PID 2>/dev/null; wait $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; exit 130' INT TERM
+
     # Execute command
     eval "$command"
     local result=$?
+
+    # Reset trap
+    trap - INT TERM
 
     # Stop spinner and show result
     if ((result == 0)); then
