@@ -137,6 +137,20 @@ init_signals() {
 }
 
 # =============================================================================
+# Dependencies
+# =============================================================================
+
+check_dependencies() {
+    for tool in "${required_tools[@]}"; do
+        if ! command -v "$tool" &> /dev/null; then
+            echo -e "${FAIL} Required tool not found: $tool"
+            exit 1
+        fi
+    done
+    echo -e "${DONE} All dependencies are installed"
+}
+
+# =============================================================================
 # Environment Validation
 # =============================================================================
 
@@ -605,7 +619,7 @@ backup() {
             -o LogLevel=ERROR \
             -p '${port}' \
             '${user}@${host}' \
-            \"echo ${password} | sudo -S -i -- bash -c '${command[@]}'\" >> '${log_file}' 2>&1"
+            \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
 
         if [ $? -ne 0 ]; then
             echo -e "${FAIL} Creating backup failed"
@@ -647,7 +661,7 @@ clear_backup() {
             -o LogLevel=ERROR \
             -p '${port}' \
             '${user}@${host}' \
-            \"echo ${password} | sudo -S -i -- bash -c '${command[@]}'\" >> '${log_file}' 2>&1"
+            \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
 
         if [ $? -ne 0 ]; then
             echo -e "${FAIL} Clearing backup failed"
@@ -677,7 +691,7 @@ restore() {
             -o LogLevel=ERROR \
             -p '${port}' \
             '${user}@${host}' \
-            \"echo ${password} | sudo -S -i -- bash -c '${command[@]}'\" >> '${log_file}' 2>&1"
+            \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
 
         if [ $? -ne 0 ]; then
             echo -e "${FAIL} Restoring from backup failed"
@@ -742,7 +756,7 @@ deploy() {
             -o LogLevel=ERROR \
             -p '${port}' \
             '${user}@${host}' \
-            \"echo ${password} | sudo -S -i -- bash -c '${command[@]}'\" >> '${log_file}' 2>&1"
+            \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
 
         if [ $? -ne 0 ]; then
             echo -e "${FAIL} Deploying ${service_name} to ${host} failed"
