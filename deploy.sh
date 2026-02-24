@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.3.1"
+declare -r VERSION="1.3.2"
 
 # Enable strict error handling
 set -euo pipefail
@@ -908,7 +908,10 @@ main() {
     echo
 
     # Setup git worktree after credentials validation
-    setup_worktree
+    if ! setup_worktree; then
+        echo -e "${FAIL} Setup worktree failed"
+        exit 1
+    fi
 
     # Change to worktree directory if available
     if [ "$use_worktree" = true ] && [ -n "$worktree_path" ]; then
