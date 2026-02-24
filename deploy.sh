@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.5.4"
+declare -r VERSION="1.5.5"
 
 # Enable strict error handling
 set -euo pipefail
@@ -76,8 +76,19 @@ handle_interrupt() {
         kill -9 $SPINNER_PID 2>/dev/null
         wait $SPINNER_PID 2>/dev/null
     fi
+    
+    # Clear spinner line and steps
     echo -ne "\033[u\033[K"
-    log_error "Script interrupted"
+    for ((i=0; i<LOG_STEP_COUNT; i++)); do
+        echo -ne "\033[B\033[K"
+    done
+    echo -ne "\033[${LOG_STEP_COUNT}A"
+    
+    # Show ✗ with current progress
+    echo -e "${RED}✗${NC} Script interrupted"
+    
+    LOG_STEP_COUNT=0
+    SPINNER_PID=""
 
     case $current_operation in
         "worktree")
@@ -491,15 +502,9 @@ progress_wrapper() {
     start_spinner "$message" &
     SPINNER_PID=$!
 
-    # Trap to cleanup spinner on interrupt
-    trap 'kill -9 $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "${RED}✗${NC} ${message}"; exit 130' INT TERM
-
     # Execute command
     eval "$command"
     local result=$?
-
-    # Reset trap
-    trap - INT TERM
 
     # Kill spinner and show result
     kill -9 $SPINNER_PID 2>/dev/null
