@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.5.3"
+declare -r VERSION="1.5.4"
 
 # Enable strict error handling
 set -euo pipefail
@@ -491,11 +491,17 @@ progress_wrapper() {
     start_spinner "$message" &
     SPINNER_PID=$!
 
+    # Trap to cleanup spinner on interrupt
+    trap 'kill -9 $SPINNER_PID 2>/dev/null; echo -ne "\033[u\033[K"; echo -e "${RED}✗${NC} ${message}"; exit 130' INT TERM
+
     # Execute command
     eval "$command"
     local result=$?
 
-    # Stop spinner and show result
+    # Reset trap
+    trap - INT TERM
+
+    # Kill spinner and show result
     kill -9 $SPINNER_PID 2>/dev/null
     wait $SPINNER_PID 2>/dev/null
 
