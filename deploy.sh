@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.1"
+declare -r VERSION="1.4.2"
 
 # Enable strict error handling
 set -euo pipefail
@@ -85,8 +85,6 @@ handle_interrupt() {
                     show_log_error "$log_file" 15
                     exit 1
                 fi
-
-                log_success "Cleaning up publish artifacts"
             fi
             ;;
         "archivate")
@@ -101,8 +99,6 @@ handle_interrupt() {
                     show_log_error "$log_file" 15
                     exit 1
                 fi
-
-                log_success "Cleaning up archive"
             fi
             ;;
         "upload")
@@ -117,8 +113,6 @@ handle_interrupt() {
                     show_log_error "$log_file" 15
                     exit 1
                 fi
-
-                log_success "Cleaning up archive"
             fi
             ;;
         "deploy")
@@ -133,8 +127,6 @@ handle_interrupt() {
                     show_log_error "$log_file" 15
                     exit 1
                 fi
-
-                log_success "Rolling back deployment"
             fi
             ;;
     esac
@@ -163,7 +155,6 @@ check_dependencies() {
             exit 1
         fi
     done
-    log_success "All dependencies are installed"
 }
 
 # =============================================================================
@@ -224,7 +215,6 @@ validate_environment() {
         return 1
     fi
 
-    log_success "Environment validation passed"
     return 0
 }
 
@@ -293,7 +283,6 @@ setup_worktree() {
 
     # Check if worktree path already exists (from previous failed run)
     if [ -d "$worktree_path" ]; then
-        log_info "Worktree path already exists, removing..."
         if ! git -C "$git_root_dir" worktree remove "$worktree_path" --force 2>> "$log_file"; then
             log_error "Failed to remove existing worktree"
             use_worktree=false
@@ -310,9 +299,6 @@ setup_worktree() {
         cleanup_worktree
         return 1
     fi
-
-    log_success "Git worktree created at ${worktree_path}"
-    log_info "Temporary branch: ${worktree_branch}"
 }
 
 # Cleanup worktree and temporary branch
@@ -320,7 +306,6 @@ setup_worktree() {
 # Resets: git_root_dir, worktree_path, worktree_branch, original_dir, use_worktree
 cleanup_worktree() {
     if [ "$use_worktree" = false ] && [ -z "$worktree_path" ]; then
-        log_success "No worktree to cleanup"
         return 0
     fi
 
@@ -335,8 +320,6 @@ cleanup_worktree() {
             log_error "Removing git worktree failed"
             exit 1
         fi
-
-        log_success "Git worktree removed"
     fi
 
     # Reset variables
@@ -460,6 +443,16 @@ log_success() {
 
 log_error() {
     echo -e "${INDENT}${RED}✗${NC} $1"
+}
+
+# Log intermediate step (doesn't interfere with spinner)
+log_step() {
+    # Save cursor position (where spinner is)
+    echo -ne "\033[s"
+    # Print step with indent (spinner continues updating above)
+    echo -e "${INDENT}  $1"
+    # Restore cursor position (return to spinner)
+    echo -ne "\033[u"
 }
 
 # =============================================================================
@@ -619,8 +612,6 @@ publish() {
     fi
 
     current_operation="none"
-
-    log_success "Building and publishing project ${project_dir}"
 }
 
 # =============================================================================
@@ -663,16 +654,6 @@ archivate() {
                 rm -f "$file"
             fi
         done
-
-        log_success "Environment config cleanup completed"
-        log_info "Saved config files:"
-        for keep_file in "${keep_files[@]}"; do
-            if [ -f "$keep_file" ]; then
-                echo -e "   ${GREEN}✓${NC} $keep_file"
-            else
-                echo -e "   ${RED}✗${NC} $keep_file (not found)"
-            fi
-        done
     fi
 
     progress_wrapper "Archiving application: ${project_dir}" \
@@ -685,8 +666,6 @@ archivate() {
     fi
 
     current_operation="none"
-
-    log_success "Archiving application: ${project_dir}"
 }
 
 # =============================================================================
@@ -717,8 +696,6 @@ upload() {
     fi
 
     current_operation="none"
-
-    log_success "Uploading archive to ${host}"
 }
 
 # =============================================================================
@@ -738,7 +715,6 @@ backup() {
         "${user}@${host}" \
         "[ -d '$app_path' ]"; then
 
-        log_success "Source directory does not exist, skipping backup"
         backup_path=""
         return 0
     fi
@@ -761,8 +737,6 @@ backup() {
     fi
 
     backup_path=$backup_dir
-
-    log_success "Creating backup"
 }
 
 # Clear backup directory on server
@@ -773,7 +747,6 @@ clear_backup() {
     local backup_dir="${1:-}"
 
     if [ -z "$backup_dir" ]; then
-        log_success "No backup to clear"
         return 0
     fi
 
@@ -783,7 +756,6 @@ clear_backup() {
         -p "$port" \
         "${user}@${host}" \
         "[ -d '$backup_dir' ]"; then
-        log_success "Backup directory does not exist, nothing to clear"
         return 0
     fi
 
@@ -803,8 +775,6 @@ clear_backup() {
         show_log_error "$log_file" 15
         exit 1
     fi
-
-    log_success "Clearing backup"
 }
 
 # Restore application from backup on server
@@ -846,8 +816,6 @@ restore() {
         show_log_error "$log_file" 15
         exit 1
     fi
-
-    log_success "Restoring from backup"
 }
 
 # =============================================================================
@@ -916,16 +884,12 @@ deploy() {
         exit 1
     fi
 
-    log_success "Deploying ${service_name} to ${host}"
-
     if ! progress_wrapper "Verifying ${service_name} status" \
             "set_progress 10; verify_service; set_progress 100"
     then
         log_error "Verifying ${service_name} status failed"
         show_log_error "$log_file" 15
         exit 1
-    else
-        log_success "Verifying ${service_name} status"
     fi
 
     if ! clear_backup "$backup_path"; then
@@ -979,8 +943,6 @@ main() {
         exit 1
     fi
 
-    echo
-
     # Setup git worktree after credentials validation
     if ! setup_worktree; then
         log_error "Setup worktree failed"
@@ -990,10 +952,8 @@ main() {
     # Change to worktree directory if available
     if [ "$use_worktree" = true ] && [ -n "$worktree_path" ]; then
         cd "$worktree_path"
-        log_info "Working from worktree: ${worktree_path}"
     fi
 
-    echo
     log_info "Deployment parameters:"
     echo "   Host:    ${host}"
     echo "   Port:    ${port}"
