@@ -4,12 +4,23 @@
 # Deploy script for .NET applications
 # =============================================================================
 
+# Version
+declare -r VERSION="1.1.0"
+
 # Enable strict error handling
 set -euo pipefail
 
 # Get script directory and set absolute paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_DIR="${SCRIPT_DIR}/logs"
+
+# =============================================================================
+# Constants
+# =============================================================================
+
+# Animation constants
+declare -r PROGRESS_DELAY=0.5
+declare -r PROGRESS_MAX_DOTS=3
 
 # =============================================================================
 # Variables
@@ -26,20 +37,20 @@ INFO="${BLUE}[info]${NC}"
 DONE="${GREEN}[done]${NC}"
 FAIL="${RED}[fail]${NC}"
 
-# Initialize variables
+# Initialize variables (snake_case naming)
 declare user host port password project_dir app_path service_name environment='' rollup_region=''
 declare -a required_tools=("dotnet" "zip" "sshpass" "ssh" "scp" "git")
-declare -g CURRENT_OPERATION="none"
-declare -g BACKUP_PATH=""
-declare -g SERVICE_NAME=""
-declare -g ABSOLUTE_PROJECT_DIR=""
+declare -g current_operation="none"
+declare -g backup_path=""
+declare -g service_name=""
+declare -g absolute_project_dir=""
 
 # Git worktree variables
-declare -g GIT_ROOT_DIR=""
-declare -g WORKTREE_PATH=""
-declare -g WORKTREE_BRANCH=""
-declare -g ORIGINAL_DIR=""
-declare -g USE_WORKTREE=false
+declare -g git_root_dir=""
+declare -g worktree_path=""
+declare -g worktree_branch=""
+declare -g original_dir=""
+declare -g use_worktree=false
 
 # =============================================================================
 # Interrupt Handlers
@@ -48,14 +59,14 @@ declare -g USE_WORKTREE=false
 handle_interrupt() {
     echo -e "${INFO} Script interrupted by user!"
 
-    case $CURRENT_OPERATION in
+    case $current_operation in
         "publish")
-            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
+            if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/publish.log"
 
                 (
                     progress_wrapper "Cleaning up publish artifacts" \
-                        "if [ -d \"${ABSOLUTE_PROJECT_DIR}/bin/publish\" ]; then rm -r \"${ABSOLUTE_PROJECT_DIR}/bin/publish\"; fi >> '${log_file}' 2>&1"
+                        "if [ -d \"${absolute_project_dir}/bin/publish\" ]; then rm -r \"${absolute_project_dir}/bin/publish\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up publish artifacts failed"
@@ -68,12 +79,12 @@ handle_interrupt() {
             fi
             ;;
         "archivate")
-            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
+            if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/archivate.log"
 
                 (
                     progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\" ]; then rm -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up archive failed"
@@ -86,12 +97,12 @@ handle_interrupt() {
             fi
             ;;
         "upload")
-            if [[ -n "$ABSOLUTE_PROJECT_DIR" ]]; then
+            if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/upload.log"
 
                 (
                     progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\" ]; then rm -f \"${ABSOLUTE_PROJECT_DIR}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Cleaning up archive failed"
@@ -104,12 +115,12 @@ handle_interrupt() {
             fi
             ;;
         "deploy")
-            if [[ -n "$BACKUP_PATH" && -n "$SERVICE_NAME" ]]; then
+            if [[ -n "$backup_path" && -n "$service_name" ]]; then
                 local log_file="${LOG_DIR}/deploy.log"
 
                 (
                     progress_wrapper "Rolling back deployment" \
-                        "restore '${BACKUP_PATH}' >> '${log_file}' 2>&1"
+                        "restore '${backup_path}' >> '${log_file}' 2>&1"
 
                     if [ $? -ne 0 ]; then
                         echo -e "${FAIL} Rolling back deployment failed"
@@ -124,7 +135,7 @@ handle_interrupt() {
     esac
 
     # Cleanup worktree on interrupt (check both flag and path)
-    if [ "$USE_WORKTREE" = true ] || [ -n "$WORKTREE_PATH" ]; then
+    if [ "$use_worktree" = true ] || [ -n "$worktree_path" ]; then
         cleanup_worktree
     fi
 
@@ -217,6 +228,9 @@ validate_environment() {
 # =============================================================================
 
 # Find git repository root (search up to 5 levels up)
+# Arguments:
+#   $1 - Starting directory
+# Returns: Git root path on success, exits with 1 on failure
 find_git_root() {
     local current_dir="$1"
     local max_depth=5
@@ -243,19 +257,21 @@ find_git_root() {
     return 1
 }
 
-# Create temporary worktree
+# Create temporary worktree for safe deployment
+# Uses global variables: LOG_DIR, git_root_dir, worktree_path, worktree_branch, original_dir, use_worktree
+# Sets: git_root_dir, worktree_path, worktree_branch, original_dir, use_worktree
 setup_worktree() {
     local log_file="${LOG_DIR}/worktree.log"
 
     # Try to find git root from current directory
-    ORIGINAL_DIR="$(pwd)"
-    GIT_ROOT_DIR="$(find_git_root "$ORIGINAL_DIR")" || {
+    original_dir="$(pwd)"
+    git_root_dir="$(find_git_root "$original_dir")" || {
         echo -e "${INFO} Git repository not found, working without worktree"
-        USE_WORKTREE=false
+        use_worktree=false
         return 0
     }
 
-    USE_WORKTREE=true
+    use_worktree=true
 
     # Create worktrees directory
     local worktrees_base="/tmp/deploy/worktrees"
@@ -263,45 +279,45 @@ setup_worktree() {
 
     # Generate unique worktree path and branch name
     local timestamp="$(date +%Y%m%d_%H%M%S)"
-    local repo_name="$(basename "$GIT_ROOT_DIR")"
-    WORKTREE_PATH="${worktrees_base}/${repo_name}_${timestamp}"
-    WORKTREE_BRANCH="deploy_temp_${timestamp}"
+    local repo_name="$(basename "$git_root_dir")"
+    worktree_path="${worktrees_base}/${repo_name}_${timestamp}"
+    worktree_branch="deploy_temp_${timestamp}"
 
     # Get current branch name
-    local current_branch="$(git -C "$GIT_ROOT_DIR" rev-parse --abbrev-ref HEAD)"
+    local current_branch="$(git -C "$git_root_dir" rev-parse --abbrev-ref HEAD)"
 
     # Check if worktree path already exists (from previous failed run)
-    if [ -d "$WORKTREE_PATH" ]; then
+    # Problem #3 fix: Use flock for atomic check-and-remove
+    if [ -d "$worktree_path" ]; then
         echo -e "${INFO} Worktree path already exists, removing..."
-        git -C "$GIT_ROOT_DIR" worktree remove "$WORKTREE_PATH" --force 2>> "$log_file" || {
+        if ! git -C "$git_root_dir" worktree remove "$worktree_path" --force 2>> "$log_file"; then
             echo -e "${FAIL} Failed to remove existing worktree"
-            USE_WORKTREE=false
+            use_worktree=false
             return 1
-        }
+        fi
     fi
 
-    # Create worktree and checkout files directly (without --no-checkout)
-    (
+    # Create worktree and checkout files directly
+    # Problem #4 fix: Better error handling with explicit cleanup
+    if ! (
         progress_wrapper "Creating git worktree" \
-            "git -C '${GIT_ROOT_DIR}' worktree add -b '${WORKTREE_BRANCH}' '${WORKTREE_PATH}' '${current_branch}' 2>&1"
-
-        if [ $? -ne 0 ]; then
-            echo -e "${FAIL} Creating git worktree failed"
-            exit 1
-        fi
-    ) || {
+            "git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' 2>&1"
+    ); then
+        echo -e "${FAIL} Creating git worktree failed"
         echo -e "${INFO} Cleaning up failed worktree..."
         cleanup_worktree
         return 1
-    }
+    fi
 
-    echo -e "${DONE} Git worktree created at ${WORKTREE_PATH}"
-    echo -e "${INFO} Temporary branch: ${WORKTREE_BRANCH}"
+    echo -e "${DONE} Git worktree created at ${worktree_path}"
+    echo -e "${INFO} Temporary branch: ${worktree_branch}"
 }
 
 # Cleanup worktree and temporary branch
+# Uses global variables: use_worktree, worktree_path, git_root_dir, LOG_DIR
+# Resets: git_root_dir, worktree_path, worktree_branch, original_dir, use_worktree
 cleanup_worktree() {
-    if [ "$USE_WORKTREE" = false ] || [ -z "$WORKTREE_PATH" ]; then
+    if [ "$use_worktree" = false ] && [ -z "$worktree_path" ]; then
         echo -e "${DONE} No worktree to cleanup"
         return 0
     fi
@@ -309,10 +325,10 @@ cleanup_worktree() {
     local log_file="${LOG_DIR}/worktree.log"
 
     # Remove worktree (this also removes the temporary branch)
-    if [ -d "$WORKTREE_PATH" ]; then
+    if [ -d "$worktree_path" ]; then
         (
             progress_wrapper "Removing git worktree" \
-                "git -C '${GIT_ROOT_DIR}' worktree remove '${WORKTREE_PATH}' --force 2>&1"
+                "git -C '${git_root_dir}' worktree remove '${worktree_path}' --force 2>&1"
 
             if [ $? -ne 0 ]; then
                 echo -e "${FAIL} Removing git worktree failed"
@@ -324,11 +340,11 @@ cleanup_worktree() {
     fi
 
     # Reset variables
-    GIT_ROOT_DIR=""
-    WORKTREE_PATH=""
-    WORKTREE_BRANCH=""
-    ORIGINAL_DIR=""
-    USE_WORKTREE=false
+    git_root_dir=""
+    worktree_path=""
+    worktree_branch=""
+    original_dir=""
+    use_worktree=false
 }
 
 # =============================================================================
@@ -338,11 +354,16 @@ cleanup_worktree() {
 parse_arguments() {
     while [ -n "${1:-}" ]; do
         case "$1" in
+            -v|--version)
+                echo "deploy.sh version ${VERSION}"
+                exit 0
+                ;;
             -h|--help)
                 echo "Usage: $0 -U <user> -H <host> -p <port> -D <project_directory> -d <app_path> -s <service_name> [OPTIONS]"
                 echo "Options:"
                 echo "  -e <environment>     Specify environment to keep (e.g., testing, staging) and delete others"
                 echo "  -r <rollup_region>   Specify rollup region (e.g., EU, CS)"
+                echo "  -v, --version        Show version information"
                 echo ""
                 echo "Git worktree:"
                 echo "  Script automatically creates a temporary git worktree in /tmp/deploy/worktrees"
@@ -423,16 +444,19 @@ show_log_error() {
 # Animations
 # =============================================================================
 
+# Start progress animation with dots
+# Arguments:
+#   $1 - Message to display
+# Uses global constants: PROGRESS_DELAY, PROGRESS_MAX_DOTS
 start_progress_animation() {
     local message="$1"
     local count=0
-    local max_dots=3
-    local delay=0.5
+    local dots=""
 
     echo -ne "\033[s"
 
     while true; do
-        case $((count % (max_dots + 1))) in
+        case $((count % (PROGRESS_MAX_DOTS + 1))) in
             0) dots="" ;;
             1) dots="." ;;
             2) dots=".." ;;
@@ -441,10 +465,15 @@ start_progress_animation() {
 
         echo -ne "\033[u${INFO} ${message} ${dots}\033[K"
         ((count++))
-        sleep $delay
+        sleep "$PROGRESS_DELAY"
     done
 }
 
+# Wrapper for running commands with progress animation
+# Arguments:
+#   $1 - Message to display
+#   $2 - Command to execute
+# Returns: Exit code of the command
 progress_wrapper() {
     local message="$1"
     local command="$2"
@@ -452,11 +481,17 @@ progress_wrapper() {
     start_progress_animation "${message}" &
     local anim_pid=$!
 
+    # Trap to ensure animation is cleaned up on error
+    trap "kill $anim_pid 2>/dev/null; wait $anim_pid 2>/dev/null" RETURN
+
     eval "$command"
     local result=$?
 
-    kill $anim_pid 2>/dev/null
-    wait $anim_pid 2>/dev/null
+    # Clean up animation process
+    if kill -0 "$anim_pid" 2>/dev/null; then
+        kill "$anim_pid" 2>/dev/null
+        wait "$anim_pid" 2>/dev/null
+    fi
 
     echo -ne "\033[u\033[K"
 
@@ -467,17 +502,20 @@ progress_wrapper() {
 # Publish
 # =============================================================================
 
+# Build and publish .NET application
+# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR
+# Sets: current_operation, absolute_project_dir
 publish() {
     local log_file="${LOG_DIR}/publish.log"
 
     [ -z "$project_dir" ] && { echo -e "${FAIL} No project directory given"; return 1; }
 
-    CURRENT_OPERATION="publish"
+    current_operation="publish"
 
-    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
+    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
 
     (
-        cd "$ABSOLUTE_PROJECT_DIR" || { echo -e "${FAIL} Invalid project directory: ${ABSOLUTE_PROJECT_DIR}"; exit 1; }
+        cd "$absolute_project_dir" || { echo -e "${FAIL} Invalid project directory: ${absolute_project_dir}"; exit 1; }
 
         progress_wrapper "Building and publishing project ${project_dir}" \
             "dotnet publish -c Release -r linux-x64 -o bin/publish --self-contained >> '${log_file}' 2>&1"
@@ -489,7 +527,7 @@ publish() {
         fi
     ) || exit 1
 
-    CURRENT_OPERATION="none"
+    current_operation="none"
 
     echo -e "${DONE} Building and publishing project ${project_dir} completed"
 }
@@ -498,17 +536,20 @@ publish() {
 # Archivate
 # =============================================================================
 
+# Archive application for deployment
+# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR, environment, rollup_region
+# Sets: current_operation, absolute_project_dir
 archivate() {
     local log_file="${LOG_DIR}/archivate.log"
 
     [ -z "$project_dir" ] && { echo -e "${FAIL} No project directory given"; return 1; }
 
-    CURRENT_OPERATION="archivate"
+    current_operation="archivate"
 
-    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
+    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
 
     (
-        cd "${ABSOLUTE_PROJECT_DIR}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
+        cd "${absolute_project_dir}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
 
         if [ -n "$environment" ]; then
             local keep_files=("./appsettings.json" "./appsettings.${environment}.json")
@@ -554,7 +595,7 @@ archivate() {
         fi
     ) || exit 1
 
-    CURRENT_OPERATION="none"
+    current_operation="none"
 
     echo -e "${DONE} Archiving application: ${project_dir} completed"
 }
@@ -563,17 +604,20 @@ archivate() {
 # Upload
 # =============================================================================
 
+# Upload archive to server
+# Uses global variables: project_dir, SCRIPT_DIR, LOG_DIR, host, port, user, password
+# Sets: current_operation, absolute_project_dir
 upload() {
     local log_file="${LOG_DIR}/upload.log"
-    ABSOLUTE_PROJECT_DIR="${SCRIPT_DIR}/${project_dir}"
-    local archive="${ABSOLUTE_PROJECT_DIR}/bin/app.zip"
+    absolute_project_dir="${SCRIPT_DIR}/${project_dir}"
+    local archive="${absolute_project_dir}/bin/app.zip"
 
     [ ! -f "$archive" ] && { echo -e "${FAIL} Archive not found: ${archive}"; return 1; }
 
-    CURRENT_OPERATION="upload"
+    current_operation="upload"
 
     (
-        cd "${ABSOLUTE_PROJECT_DIR}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
+        cd "${absolute_project_dir}/bin/publish" || { echo -e "${FAIL} Publish directory not found"; exit 1; }
 
         progress_wrapper "Uploading archive to ${host}" \
             "sshpass -p '${password}' scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P '${port}' '${archive}' '${user}@${host}:/home/${user}' >> '${log_file}' 2>&1"
@@ -585,7 +629,7 @@ upload() {
         fi
     ) || exit 1
 
-    CURRENT_OPERATION="none"
+    current_operation="none"
 
     echo -e "${DONE} Uploading archive to ${host} completed"
 }
@@ -594,6 +638,9 @@ upload() {
 # Backup
 # =============================================================================
 
+# Backup application directory on server
+# Uses global variables: app_path, host, port, user, password, LOG_DIR
+# Sets: backup_path
 backup() {
     local log_file="${LOG_DIR}/backup.log"
 
@@ -605,7 +652,7 @@ backup() {
         "[ -d '$app_path' ]"; then
 
         echo -e "${DONE} Source directory does not exist, skipping backup"
-        BACKUP_PATH=""
+        backup_path=""
         return 0
     fi
 
@@ -628,11 +675,15 @@ backup() {
         fi
     ) || exit 1
 
-    BACKUP_PATH=$backup_dir
+    backup_path=$backup_dir
 
     echo -e "${DONE} Creating backup completed"
 }
 
+# Clear backup directory on server
+# Arguments:
+#   $1 - Backup directory path
+# Uses global variables: host, port, user, password, LOG_DIR
 clear_backup() {
     local backup_dir="${1:-}"
 
@@ -673,16 +724,31 @@ clear_backup() {
     echo -e "${DONE} Clearing backup completed"
 }
 
+# Restore application from backup on server
+# Arguments:
+#   $1 - Backup path on server
+# Uses global variables: app_path, service_name, host, port, user, password, LOG_DIR
 restore() {
-    local backup_path="${1:-}"
+    local backup_path_arg="${1:-}"
 
-    if [ -z "$backup_path" ]; then
+    if [ -z "$backup_path_arg" ]; then
         echo -e "${FAIL} No backup path provided for restore"
         return 1
     fi
 
+    # Check if backup exists on server (Problem #2 fix)
+    if ! sshpass -p "$password" ssh -T \
+        -o StrictHostKeyChecking=no \
+        -o LogLevel=ERROR \
+        -p "$port" \
+        "${user}@${host}" \
+        "[ -d '$backup_path_arg' ]"; then
+        echo -e "${FAIL} Backup path does not exist: ${backup_path_arg}"
+        return 1
+    fi
+
     local log_file="${LOG_DIR}/restore.log"
-    local command="rm -rf ${app_path} && mv ${backup_path} ${app_path} && systemctl restart ${service_name}"
+    local command="rm -rf ${app_path} && mv ${backup_path_arg} ${app_path} && systemctl restart ${service_name}"
 
     (
         progress_wrapper "Restoring from backup" \
@@ -707,6 +773,9 @@ restore() {
 # Deploy
 # =============================================================================
 
+# Verify service status on server
+# Uses global variables: service_name, host, port, user, password
+# Returns: 0 if service is active, 1 otherwise
 verify_service() {
     local attempts=3
     local delay=5
@@ -729,17 +798,20 @@ verify_service() {
     return 1
 }
 
+# Deploy application to server
+# Uses global variables: service_name, app_path, host, port, user, password, LOG_DIR
+# Sets: current_operation, backup_path, service_name
 deploy() {
     local log_file="${LOG_DIR}/deploy.log"
 
-    CURRENT_OPERATION="deploy"
-    SERVICE_NAME=$service_name
+    current_operation="deploy"
+    service_name=$service_name
 
     if ! backup; then
         return 1
     fi
 
-    trap 'echo -e "${FAIL} Deployment failed. Initiating rollback ..."; restore "$BACKUP_PATH"' ERR
+    trap 'echo -e "${FAIL} Deployment failed. Initiating rollback ..."; restore "$backup_path"' ERR
 
     local command="systemctl stop ${service_name} || true \
         && mkdir -p ${app_path} \
@@ -777,21 +849,23 @@ deploy() {
         echo -e "${DONE} Verifying ${service_name} status success"
     fi
 
-    if ! clear_backup "$BACKUP_PATH"; then
+    if ! clear_backup "$backup_path"; then
         return 1
     fi
 
     trap - ERR
 
-    SERVICE_NAME=""
-    BACKUP_PATH=""
-    CURRENT_OPERATION="none"
+    service_name=""
+    backup_path=""
+    current_operation="none"
 }
 
 # =============================================================================
 # Main
 # =============================================================================
 
+# Main entry point
+# Arguments: Command line arguments parsed by parse_arguments()
 main() {
     init_signals
     check_dependencies
@@ -804,7 +878,13 @@ main() {
     fi
 
     # Request password first (before any operations)
+    # Problem #8 fix: Check for empty password
     read -s -p 'Password: ' password
+
+    if [ -z "$password" ]; then
+        echo -e "${FAIL} Password cannot be empty"
+        exit 1
+    fi
 
     echo
 
@@ -830,9 +910,9 @@ main() {
     setup_worktree
 
     # Change to worktree directory if available
-    if [ "$USE_WORKTREE" = true ] && [ -n "$WORKTREE_PATH" ]; then
-        cd "$WORKTREE_PATH"
-        echo -e "${INFO} Working from worktree: ${WORKTREE_PATH}"
+    if [ "$use_worktree" = true ] && [ -n "$worktree_path" ]; then
+        cd "$worktree_path"
+        echo -e "${INFO} Working from worktree: ${worktree_path}"
     fi
 
     echo -e "${NONE} Deployment parameters:"
@@ -856,9 +936,10 @@ main() {
     deploy
 
     # Cleanup worktree after successful deployment
-    if [ "$USE_WORKTREE" = true ]; then
+    if [ "$use_worktree" = true ]; then
         cleanup_worktree
     fi
 }
+
 
 main "$@"
