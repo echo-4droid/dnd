@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.2"
+declare -r VERSION="1.4.3"
 
 # Enable strict error handling
 set -euo pipefail
@@ -70,63 +70,25 @@ declare -g use_worktree=false
 # =============================================================================
 
 handle_interrupt() {
-    log_info "Script interrupted by user!"
+    # Show interrupt message with ✗ for current operation
+    echo -ne "\033[u\033[K"
+    log_error "Script interrupted by user!"
 
     case $current_operation in
         "publish")
-            if [[ -n "$absolute_project_dir" ]]; then
-                local log_file="${LOG_DIR}/publish.log"
-
-                progress_wrapper "Cleaning up publish artifacts" \
-                    "set_progress 10; if [ -d \"${absolute_project_dir}/bin/publish\" ]; then rm -r \"${absolute_project_dir}/bin/publish\"; fi >> '${log_file}' 2>&1; set_progress 100"
-
-                if [ $? -ne 0 ]; then
-                    log_error "Cleaning up publish artifacts failed"
-                    show_log_error "$log_file" 15
-                    exit 1
-                fi
+            if [[ -n "$absolute_project_dir" && -d "${absolute_project_dir}/bin/publish" ]]; then
+                rm -r "${absolute_project_dir}/bin/publish" 2>/dev/null
             fi
             ;;
-        "archivate")
-            if [[ -n "$absolute_project_dir" ]]; then
-                local log_file="${LOG_DIR}/archivate.log"
-
-                progress_wrapper "Cleaning up archive" \
-                    "set_progress 10; if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1; set_progress 100"
-
-                if [ $? -ne 0 ]; then
-                    log_error "Cleaning up archive failed"
-                    show_log_error "$log_file" 15
-                    exit 1
-                fi
-            fi
-            ;;
-        "upload")
-            if [[ -n "$absolute_project_dir" ]]; then
-                local log_file="${LOG_DIR}/upload.log"
-
-                progress_wrapper "Cleaning up archive" \
-                    "set_progress 10; if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1; set_progress 100"
-
-                if [ $? -ne 0 ]; then
-                    log_error "Cleaning up archive failed"
-                    show_log_error "$log_file" 15
-                    exit 1
-                fi
+        "archivate"|"upload")
+            if [[ -n "$absolute_project_dir" && -f "${absolute_project_dir}/bin/app.zip" ]]; then
+                rm -f "${absolute_project_dir}/bin/app.zip" 2>/dev/null
             fi
             ;;
         "deploy")
-            if [[ -n "$backup_path" && -n "$service_name" ]]; then
-                local log_file="${LOG_DIR}/deploy.log"
-
-                progress_wrapper "Rolling back deployment" \
-                    "set_progress 10; restore '${backup_path}' >> '${log_file}' 2>&1; set_progress 100"
-
-                if [ $? -ne 0 ]; then
-                    log_error "Rolling back deployment failed"
-                    show_log_error "$log_file" 15
-                    exit 1
-                fi
+            if [[ -n "$backup_path" ]]; then
+                log_info "Rolling back deployment..."
+                restore "$backup_path" || true
             fi
             ;;
     esac
@@ -136,7 +98,6 @@ handle_interrupt() {
         cleanup_worktree
     fi
 
-    log_success "Cleanup complete. Exiting."
     exit 1
 }
 
@@ -292,7 +253,7 @@ setup_worktree() {
 
     # Create worktree and checkout files directly
     if ! progress_wrapper "Creating git worktree" \
-        "set_progress 10; git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' 2>&1; set_progress 100"
+        "set_progress 10; git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' >> '${log_file}' 2>&1; set_progress 100"
     then
         log_error "Creating git worktree failed"
         log_info "Cleaning up failed worktree..."
@@ -559,28 +520,34 @@ stop_spinner() {
 progress_wrapper() {
     local message="$1"
     local command="$2"
-    
+
     # Reset progress
     PROGRESS_VALUE=0
-    
+
     # Export function for use in eval
     export -f set_progress
-    
+
     # Start spinner in background
     start_spinner "$message" &
     local spinner_pid=$!
-    
+
+    # Trap to cleanup spinner on interrupt
+    trap 'kill $spinner_pid 2>/dev/null; wait $spinner_pid 2>/dev/null; echo -ne "\033[u\033[K"; return 130' INT TERM
+
     # Execute command
     eval "$command"
     local result=$?
-    
+
+    # Reset trap
+    trap - INT TERM
+
     # Stop spinner and show result
     if ((result == 0)); then
         stop_spinner $spinner_pid "$message" "true"
     else
         stop_spinner $spinner_pid "$message" "false"
     fi
-    
+
     return $result
 }
 
