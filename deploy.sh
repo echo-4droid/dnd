@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.3"
+declare -r VERSION="1.4.4"
 
 # Enable strict error handling
 set -euo pipefail
@@ -43,6 +43,7 @@ declare -r INDENT="   "
 
 # Global progress variable
 declare -g PROGRESS_VALUE=0
+declare -g SPINNER_PID=""
 
 # Progress update function (exported for use in eval)
 set_progress() {
@@ -70,7 +71,11 @@ declare -g use_worktree=false
 # =============================================================================
 
 handle_interrupt() {
-    # Show interrupt message with ✗ for current operation
+    # Kill spinner and show ✗ for current operation
+    if [[ -n "$SPINNER_PID" ]]; then
+        kill $SPINNER_PID 2>/dev/null
+        wait $SPINNER_PID 2>/dev/null
+    fi
     echo -ne "\033[u\033[K"
     log_error "Script interrupted by user!"
 
@@ -529,25 +534,20 @@ progress_wrapper() {
 
     # Start spinner in background
     start_spinner "$message" &
-    local spinner_pid=$!
-
-    # Trap to cleanup spinner on interrupt
-    trap 'kill $spinner_pid 2>/dev/null; wait $spinner_pid 2>/dev/null; echo -ne "\033[u\033[K"; return 130' INT TERM
+    SPINNER_PID=$!
 
     # Execute command
     eval "$command"
     local result=$?
 
-    # Reset trap
-    trap - INT TERM
-
     # Stop spinner and show result
     if ((result == 0)); then
-        stop_spinner $spinner_pid "$message" "true"
+        stop_spinner $SPINNER_PID "$message" "true"
     else
-        stop_spinner $spinner_pid "$message" "false"
+        stop_spinner $SPINNER_PID "$message" "false"
     fi
 
+    SPINNER_PID=""
     return $result
 }
 
