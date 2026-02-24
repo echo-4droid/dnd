@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.0"
+declare -r VERSION="1.4.1"
 
 # Enable strict error handling
 set -euo pipefail
@@ -41,6 +41,15 @@ YELLOW='\033[1;33m'
 # Output indentation (3 spaces for spinner width)
 declare -r INDENT="   "
 
+# Global progress variable
+declare -g PROGRESS_VALUE=0
+
+# Progress update function (exported for use in eval)
+set_progress() {
+    PROGRESS_VALUE=$1
+}
+export -f set_progress
+
 # Initialize variables (snake_case naming)
 declare user host port password project_dir app_path service_name environment='' rollup_region=''
 declare -a required_tools=("dotnet" "zip" "sshpass" "ssh" "scp" "git")
@@ -68,16 +77,14 @@ handle_interrupt() {
             if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/publish.log"
 
-                (
-                    progress_wrapper "Cleaning up publish artifacts" \
-                        "if [ -d \"${absolute_project_dir}/bin/publish\" ]; then rm -r \"${absolute_project_dir}/bin/publish\"; fi >> '${log_file}' 2>&1"
+                progress_wrapper "Cleaning up publish artifacts" \
+                    "set_progress 10; if [ -d \"${absolute_project_dir}/bin/publish\" ]; then rm -r \"${absolute_project_dir}/bin/publish\"; fi >> '${log_file}' 2>&1; set_progress 100"
 
-                    if [ $? -ne 0 ]; then
-                        log_error "Cleaning up publish artifacts failed"
-                        show_log_error "$log_file" 15
-                        exit 1
-                    fi
-                ) || exit 1
+                if [ $? -ne 0 ]; then
+                    log_error "Cleaning up publish artifacts failed"
+                    show_log_error "$log_file" 15
+                    exit 1
+                fi
 
                 log_success "Cleaning up publish artifacts"
             fi
@@ -86,16 +93,14 @@ handle_interrupt() {
             if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/archivate.log"
 
-                (
-                    progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                progress_wrapper "Cleaning up archive" \
+                    "set_progress 10; if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1; set_progress 100"
 
-                    if [ $? -ne 0 ]; then
-                        log_error "Cleaning up archive failed"
-                        show_log_error "$log_file" 15
-                        exit 1
-                    fi
-                ) || exit 1
+                if [ $? -ne 0 ]; then
+                    log_error "Cleaning up archive failed"
+                    show_log_error "$log_file" 15
+                    exit 1
+                fi
 
                 log_success "Cleaning up archive"
             fi
@@ -104,16 +109,14 @@ handle_interrupt() {
             if [[ -n "$absolute_project_dir" ]]; then
                 local log_file="${LOG_DIR}/upload.log"
 
-                (
-                    progress_wrapper "Cleaning up archive" \
-                        "if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1"
+                progress_wrapper "Cleaning up archive" \
+                    "set_progress 10; if [ -f \"${absolute_project_dir}/bin/app.zip\" ]; then rm -f \"${absolute_project_dir}/bin/app.zip\"; fi >> '${log_file}' 2>&1; set_progress 100"
 
-                    if [ $? -ne 0 ]; then
-                        log_error "Cleaning up archive failed"
-                        show_log_error "$log_file" 15
-                        exit 1
-                    fi
-                ) || exit 1
+                if [ $? -ne 0 ]; then
+                    log_error "Cleaning up archive failed"
+                    show_log_error "$log_file" 15
+                    exit 1
+                fi
 
                 log_success "Cleaning up archive"
             fi
@@ -122,16 +125,14 @@ handle_interrupt() {
             if [[ -n "$backup_path" && -n "$service_name" ]]; then
                 local log_file="${LOG_DIR}/deploy.log"
 
-                (
-                    progress_wrapper "Rolling back deployment" \
-                        "restore '${backup_path}' >> '${log_file}' 2>&1"
+                progress_wrapper "Rolling back deployment" \
+                    "set_progress 10; restore '${backup_path}' >> '${log_file}' 2>&1; set_progress 100"
 
-                    if [ $? -ne 0 ]; then
-                        log_error "Rolling back deployment failed"
-                        show_log_error "$log_file" 15
-                        exit 1
-                    fi
-                ) || exit 1
+                if [ $? -ne 0 ]; then
+                    log_error "Rolling back deployment failed"
+                    show_log_error "$log_file" 15
+                    exit 1
+                fi
 
                 log_success "Rolling back deployment"
             fi
@@ -302,7 +303,7 @@ setup_worktree() {
 
     # Create worktree and checkout files directly
     if ! progress_wrapper "Creating git worktree" \
-        "git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' 2>&1"
+        "set_progress 10; git -C '${git_root_dir}' worktree add -b '${worktree_branch}' '${worktree_path}' '${current_branch}' 2>&1; set_progress 100"
     then
         log_error "Creating git worktree failed"
         log_info "Cleaning up failed worktree..."
@@ -328,7 +329,7 @@ cleanup_worktree() {
     # Remove worktree (this also removes the temporary branch)
     if [ -d "$worktree_path" ]; then
         progress_wrapper "Removing git worktree" \
-            "git -C '${git_root_dir}' worktree remove '${worktree_path}' --force 2>&1"
+            "set_progress 10; git -C '${git_root_dir}' worktree remove '${worktree_path}' --force 2>&1; set_progress 100"
 
         if [ $? -ne 0 ]; then
             log_error "Removing git worktree failed"
@@ -496,26 +497,16 @@ draw_progress_bar() {
 # Start spinner animation in background
 # Arguments:
 #   $1 - Message
-#   $2 - Progress file path
-# Returns: PID of background process
 start_spinner() {
     local message="$1"
-    local progress_file="$2"
     local frame=0
-    local last_progress=-1
     
     # Save cursor position
     echo -ne "\033[s"
     
     while true; do
-        # Read progress from file if exists
-        local progress=0
-        if [[ -f "$progress_file" ]]; then
-            progress=$(cat "$progress_file" 2>/dev/null || echo 0)
-            # Clamp to 0-100
-            ((progress < 0)) && progress=0
-            ((progress > 100)) && progress=100
-        fi
+        # Read progress from global variable
+        local progress=$PROGRESS_VALUE
         
         # Restore cursor and clear line
         echo -ne "\033[u\033[K"
@@ -571,15 +562,19 @@ stop_spinner() {
 # Arguments:
 #   $1 - Message to display
 #   $2 - Command to execute
-#   $3 - Progress file path (optional)
 # Returns: Exit code of the command
 progress_wrapper() {
     local message="$1"
     local command="$2"
-    local progress_file="${3:-}"
+    
+    # Reset progress
+    PROGRESS_VALUE=0
+    
+    # Export function for use in eval
+    export -f set_progress
     
     # Start spinner in background
-    start_spinner "$message" "$progress_file" &
+    start_spinner "$message" &
     local spinner_pid=$!
     
     # Execute command
@@ -612,18 +607,16 @@ publish() {
 
     absolute_project_dir="${WORK_DIR}/${project_dir}"
 
-    (
-        cd "$absolute_project_dir" || { log_error "Invalid project directory: ${absolute_project_dir}"; exit 1; }
+    cd "$absolute_project_dir" || { log_error "Invalid project directory: ${absolute_project_dir}"; exit 1; }
 
-        progress_wrapper "Building and publishing project ${project_dir}" \
-            "dotnet publish -c Release -r linux-x64 -o bin/publish --self-contained >> '${log_file}' 2>&1"
+    progress_wrapper "Building and publishing project ${project_dir}" \
+        "set_progress 10; dotnet publish -c Release -r linux-x64 -o bin/publish --self-contained >> '${log_file}' 2>&1; set_progress 100"
 
-        if [ $? -ne 0 ]; then
-            log_error "Building and publishing project ${project_dir} failed"
-            show_log_error "$log_file" 15
-            exit 1
-        fi
-    ) || exit 1
+    if [ $? -ne 0 ]; then
+        log_error "Building and publishing project ${project_dir} failed"
+        show_log_error "$log_file" 15
+        exit 1
+    fi
 
     current_operation="none"
 
@@ -646,52 +639,50 @@ archivate() {
 
     absolute_project_dir="${WORK_DIR}/${project_dir}"
 
-    (
-        cd "${absolute_project_dir}/bin/publish" || { log_error "Publish directory not found"; exit 1; }
+    cd "${absolute_project_dir}/bin/publish" || { log_error "Publish directory not found"; exit 1; }
 
-        if [ -n "$environment" ]; then
-            local keep_files=("./appsettings.json" "./appsettings.${environment}.json")
+    if [ -n "$environment" ]; then
+        local keep_files=("./appsettings.json" "./appsettings.${environment}.json")
 
-            if [ -n "$rollup_region" ]; then
-                keep_files+=("./appsettings.${environment}.${rollup_region}.json")
+        if [ -n "$rollup_region" ]; then
+            keep_files+=("./appsettings.${environment}.${rollup_region}.json")
+        fi
+
+        local delete_list=$(find . -maxdepth 1 -name "appsettings.*.json" ! -name "appsettings.json")
+
+        for file in $delete_list; do
+            local should_keep=false
+            for keep in "${keep_files[@]}"; do
+                if [[ "$file" == "$keep" ]]; then
+                    should_keep=true
+                    break
+                fi
+            done
+
+            if [ "$should_keep" = false ]; then
+                rm -f "$file"
             fi
+        done
 
-            local delete_list=$(find . -maxdepth 1 -name "appsettings.*.json" ! -name "appsettings.json")
+        log_success "Environment config cleanup completed"
+        log_info "Saved config files:"
+        for keep_file in "${keep_files[@]}"; do
+            if [ -f "$keep_file" ]; then
+                echo -e "   ${GREEN}✓${NC} $keep_file"
+            else
+                echo -e "   ${RED}✗${NC} $keep_file (not found)"
+            fi
+        done
+    fi
 
-            for file in $delete_list; do
-                local should_keep=false
-                for keep in "${keep_files[@]}"; do
-                    if [[ "$file" == "$keep" ]]; then
-                        should_keep=true
-                        break
-                    fi
-                done
+    progress_wrapper "Archiving application: ${project_dir}" \
+        "set_progress 10; rm -f ../app.zip && zip -qr ../app.zip . >> '${log_file}' 2>&1; set_progress 100"
 
-                if [ "$should_keep" = false ]; then
-                    rm -f "$file"
-                fi
-            done
-
-            log_success "Environment config cleanup completed"
-            log_info "Saved config files:"
-            for keep_file in "${keep_files[@]}"; do
-                if [ -f "$keep_file" ]; then
-                    echo -e "   ${GREEN}✓${NC} $keep_file"
-                else
-                    echo -e "   ${RED}✗${NC} $keep_file (not found)"
-                fi
-            done
-        fi
-
-        progress_wrapper "Archiving application: ${project_dir}" \
-            "rm -f ../app.zip && zip -qr ../app.zip . >> '${log_file}' 2>&1"
-
-        if [ $? -ne 0 ]; then
-            log_error "Archiving application: ${project_dir} failed"
-            show_log_error "$log_file" 15
-            exit 1
-        fi
-    ) || exit 1
+    if [ $? -ne 0 ]; then
+        log_error "Archiving application: ${project_dir} failed"
+        show_log_error "$log_file" 15
+        exit 1
+    fi
 
     current_operation="none"
 
@@ -714,18 +705,16 @@ upload() {
 
     current_operation="upload"
 
-    (
-        cd "${absolute_project_dir}/bin/publish" || { log_error "Publish directory not found"; exit 1; }
+    cd "${absolute_project_dir}/bin/publish" || { log_error "Publish directory not found"; exit 1; }
 
-        progress_wrapper "Uploading archive to ${host}" \
-            "sshpass -p '${password}' scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P '${port}' '${archive}' '${user}@${host}:/home/${user}' >> '${log_file}' 2>&1"
+    progress_wrapper "Uploading archive to ${host}" \
+        "set_progress 10; sshpass -p '${password}' scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P '${port}' '${archive}' '${user}@${host}:/home/${user}' >> '${log_file}' 2>&1; set_progress 100"
 
-        if [ $? -ne 0 ]; then
-            log_error "Uploading archive to ${host} failed"
-            show_log_error "$log_file" 15
-            exit 1
-        fi
-    ) || exit 1
+    if [ $? -ne 0 ]; then
+        log_error "Uploading archive to ${host} failed"
+        show_log_error "$log_file" 15
+        exit 1
+    fi
 
     current_operation="none"
 
@@ -758,12 +747,12 @@ backup() {
     local command="cp -r ${app_path} ${backup_dir}"
 
     progress_wrapper "Creating backup" \
-        "sshpass -p '${password}' ssh -T \
+        "set_progress 10; sshpass -p '${password}' ssh -T \
         -o StrictHostKeyChecking=no \
         -o LogLevel=ERROR \
         -p '${port}' \
         '${user}@${host}' \
-        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
+        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'; set_progress 100"
 
     if [ $? -ne 0 ]; then
         log_error "Creating backup failed"
@@ -802,12 +791,12 @@ clear_backup() {
     local command="rm -r ${backup_dir}"
 
     progress_wrapper "Clearing backup" \
-        "sshpass -p '${password}' ssh -T \
+        "set_progress 10; sshpass -p '${password}' ssh -T \
         -o StrictHostKeyChecking=no \
         -o LogLevel=ERROR \
         -p '${port}' \
         '${user}@${host}' \
-        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
+        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'; set_progress 100"
 
     if [ $? -ne 0 ]; then
         log_error "Clearing backup failed"
@@ -845,12 +834,12 @@ restore() {
     local command="rm -rf ${app_path} && mv ${backup_path_arg} ${app_path} && systemctl restart ${service_name}"
 
     progress_wrapper "Restoring from backup" \
-        "sshpass -p '${password}' ssh -T \
+        "set_progress 10; sshpass -p '${password}' ssh -T \
         -o StrictHostKeyChecking=no \
         -o LogLevel=ERROR \
         -p '${port}' \
         '${user}@${host}' \
-        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
+        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'; set_progress 100"
 
     if [ $? -ne 0 ]; then
         log_error "Restoring from backup failed"
@@ -914,12 +903,12 @@ deploy() {
         && systemctl start ${service_name}"
 
     progress_wrapper "Deploying ${service_name} to ${host}" \
-        "sshpass -p '${password}' ssh -T \
+        "set_progress 10; sshpass -p '${password}' ssh -T \
         -o StrictHostKeyChecking=no \
         -o LogLevel=ERROR \
         -p '${port}' \
         '${user}@${host}' \
-        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'"
+        \"sudo -S -i -- bash -c '${command}'\" >> '${log_file}' 2>&1" <<< '${password}'; set_progress 100"
 
     if [ $? -ne 0 ]; then
         log_error "Deploying ${service_name} to ${host} failed"
@@ -930,7 +919,7 @@ deploy() {
     log_success "Deploying ${service_name} to ${host}"
 
     if ! progress_wrapper "Verifying ${service_name} status" \
-            "verify_service"
+            "set_progress 10; verify_service; set_progress 100"
     then
         log_error "Verifying ${service_name} status failed"
         show_log_error "$log_file" 15
@@ -979,12 +968,12 @@ main() {
 
     # Validate SSH credentials before creating worktree
     if ! progress_wrapper "Validating credentials" \
-        "sshpass -p '${password}' ssh -T \
+        "set_progress 10; sshpass -p '${password}' ssh -T \
         -o StrictHostKeyChecking=no \
         -o LogLevel=ERROR \
         -p '${port}' \
         '${user}@${host}' \
-        \"echo 'Connection successful'\" >> '/dev/null' 2>&1"
+        \"echo 'Connection successful'\" >> '/dev/null' 2>&1; set_progress 100"
     then
         log_error "Invalid credentials or unable to connect to server"
         exit 1
