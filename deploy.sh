@@ -28,10 +28,17 @@ FAIL="${RED}[fail]${NC}"
 
 # Initialize variables
 declare user host port password project_dir app_path service_name environment='' rollup_region=''
-declare -a required_tools=("dotnet" "zip" "sshpass" "ssh" "scp")
+declare -a required_tools=("dotnet" "zip" "sshpass" "ssh" "scp" "git")
 declare -g CURRENT_OPERATION="none"
 declare -g BACKUP_PATH=""
 declare -g SERVICE_NAME=""
+
+# Git worktree variables
+declare -g GIT_ROOT_DIR=""
+declare -g WORKTREE_PATH=""
+declare -g WORKTREE_BRANCH=""
+declare -g ORIGINAL_DIR=""
+declare -g USE_WORKTREE=false
 
 # =============================================================================
 # Interrupt Handlers
@@ -115,6 +122,11 @@ handle_interrupt() {
             ;;
     esac
 
+    # Cleanup worktree on interrupt
+    if [ "$USE_WORKTREE" = true ]; then
+        cleanup_worktree
+    fi
+
     echo -e "${DONE} Cleanup complete. Exiting."
     exit 1
 }
@@ -124,16 +136,129 @@ init_signals() {
 }
 
 # =============================================================================
-# Dependencies
+# Git Worktree Functions
 # =============================================================================
 
-check_dependencies() {
-    for tool in "${required_tools[@]}"; do
-        if ! command -v "$tool" &> /dev/null; then
-            echo -e "${FAIL} $tool is required but not installed"
+# Find git repository root (search up to 5 levels up)
+find_git_root() {
+    local current_dir="$1"
+    local max_depth=5
+    local depth=0
+
+    while [ $depth -lt $max_depth ]; do
+        if [ -d "$current_dir/.git" ]; then
+            echo "$current_dir"
+            return 0
+        fi
+
+        # Move to parent directory
+        local parent_dir="$(dirname "$current_dir")"
+
+        # Stop if we've reached the filesystem root
+        if [ "$parent_dir" == "$current_dir" ]; then
+            break
+        fi
+
+        current_dir="$parent_dir"
+        ((depth++))
+    done
+
+    return 1
+}
+
+# Create temporary worktree
+setup_worktree() {
+    local log_file="${LOG_DIR}/worktree.log"
+
+    # Try to find git root from current directory
+    ORIGINAL_DIR="$(pwd)"
+    GIT_ROOT_DIR="$(find_git_root "$ORIGINAL_DIR")" || {
+        echo -e "${INFO} Git repository not found, working without worktree"
+        USE_WORKTREE=false
+        return 0
+    }
+
+    USE_WORKTREE=true
+
+    # Create worktrees directory
+    local worktrees_base="/tmp/deploy/worktrees"
+    mkdir -p "$worktrees_base"
+
+    # Generate unique worktree path and branch name
+    local timestamp="$(date +%Y%m%d_%H%M%S)"
+    local repo_name="$(basename "$GIT_ROOT_DIR")"
+    WORKTREE_PATH="${worktrees_base}/${repo_name}_${timestamp}"
+    WORKTREE_BRANCH="deploy_temp_${timestamp}"
+
+    # Get current branch name
+    local current_branch="$(git -C "$GIT_ROOT_DIR" rev-parse --abbrev-ref HEAD)"
+
+    # Create worktree without copying entire repository (--no-checkout for minimal setup)
+    (
+        progress_wrapper "Creating git worktree" \
+            "git -C '${GIT_ROOT_DIR}' worktree add --no-checkout '${WORKTREE_PATH}' 2>&1"
+
+        if [ $? -ne 0 ]; then
+            echo -e "${FAIL} Creating git worktree failed"
             exit 1
         fi
-    done
+    ) || exit 1
+
+    # Create and checkout temporary branch in worktree
+    (
+        cd "$WORKTREE_PATH" || exit 1
+
+        # Checkout files from current branch
+        git checkout "$current_branch" -- . >> "$log_file" 2>&1
+
+        if [ $? -ne 0 ]; then
+            echo -e "${FAIL} Checking out files in worktree failed"
+            exit 1
+        fi
+
+        # Create temporary branch
+        git checkout -b "$WORKTREE_BRANCH" >> "$log_file" 2>&1
+
+        if [ $? -ne 0 ]; then
+            echo -e "${FAIL} Creating temporary branch failed"
+            exit 1
+        fi
+    ) || exit 1
+
+    echo -e "${DONE} Git worktree created at ${WORKTREE_PATH}"
+    echo -e "${INFO} Temporary branch: ${WORKTREE_BRANCH}"
+}
+
+# Cleanup worktree and temporary branch
+cleanup_worktree() {
+    if [ "$USE_WORKTREE" = false ] || [ -z "$WORKTREE_PATH" ]; then
+        echo -e "${DONE} No worktree to cleanup"
+        return 0
+    fi
+
+    local log_file="${LOG_DIR}/worktree.log"
+
+    # Remove worktree (this also removes the temporary branch)
+    if [ -d "$WORKTREE_PATH" ]; then
+        (
+            progress_wrapper "Removing git worktree" \
+                "git -C '${GIT_ROOT_DIR}' worktree remove '${WORKTREE_PATH}' --force 2>&1"
+
+            if [ $? -ne 0 ]; then
+                echo -e "${FAIL} Removing git worktree failed"
+                exit 1
+            fi
+        ) || exit 1
+
+        echo -e "${DONE} Git worktree removed"
+    fi
+
+    # Reset variables
+    GIT_ROOT_DIR=""
+    WORKTREE_PATH=""
+    WORKTREE_BRANCH=""
+    ORIGINAL_DIR=""
+    USE_WORKTREE=false
 }
 
 # =============================================================================
@@ -148,6 +273,11 @@ parse_arguments() {
                 echo "Options:"
                 echo "  -e <environment>     Specify environment to keep (e.g., testing, staging) and delete others"
                 echo "  -r <rollup_region>   Specify rollup region (e.g., EU, CS)"
+                echo ""
+                echo "Git worktree:"
+                echo "  Script automatically creates a temporary git worktree in /tmp/deploy/worktrees"
+                echo "  for safe deployment without affecting your working directory."
+                echo "  Worktree and temporary branch are cleaned up after deployment."
                 exit 0
                 ;;
             -U)
@@ -204,7 +334,7 @@ parse_arguments() {
 
 init_logging() {
     mkdir -p "$LOG_DIR"
-    for log in "${LOG_DIR}/"{publish,archivate,upload,deploy,backup,restore,cleanup}.log
+    for log in "${LOG_DIR}/"{publish,archivate,upload,deploy,backup,restore,cleanup,worktree}.log
     do
         > "$log"
     done
@@ -598,6 +728,15 @@ main() {
     parse_arguments "$@"
     init_logging
 
+    # Setup git worktree before deployment
+    setup_worktree
+
+    # Change to worktree directory if available
+    if [ "$USE_WORKTREE" = true ] && [ -n "$WORKTREE_PATH" ]; then
+        cd "$WORKTREE_PATH"
+        echo -e "${INFO} Working from worktree: ${WORKTREE_PATH}"
+    fi
+
     read -s -p 'Password: ' password
 
     echo
@@ -638,6 +777,11 @@ main() {
     archivate
     upload
     deploy
+
+    # Cleanup worktree after successful deployment
+    if [ "$USE_WORKTREE" = true ]; then
+        cleanup_worktree
+    fi
 }
 
 main "$@"
