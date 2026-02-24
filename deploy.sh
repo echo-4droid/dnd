@@ -5,13 +5,12 @@
 # =============================================================================
 
 # Version
-declare -r VERSION="1.4.8"
+declare -r VERSION="1.4.9"
 
 # Enable strict error handling
 set -euo pipefail
 
 # Get script directory and set absolute paths
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="$(pwd)"
 LOG_DIR="${HOME}/.deploy/logs"
 
@@ -378,15 +377,10 @@ init_logging() {
     do
         > "$log"
     done
-    
-    # Create progress directory
-    PROGRESS_DIR=$(mktemp -d)
 }
 
 cleanup_progress() {
-    if [[ -n "$PROGRESS_DIR" && -d "$PROGRESS_DIR" ]]; then
-        rm -rf "$PROGRESS_DIR"
-    fi
+    : # No-op, kept for compatibility
 }
 
 show_log_error() {
@@ -931,9 +925,6 @@ main() {
     if [ "$use_worktree" = true ]; then
         cleanup_worktree
     fi
-
-    # Cleanup progress directory
-    cleanup_progress
 }
 
 
