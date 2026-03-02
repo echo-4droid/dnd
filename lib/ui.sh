@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# UI functions for progress display
+
+hide_cursor() {
+    printf '\033[?25l'
+}
+
+show_cursor() {
+    printf '\033[?25h'
+}
+
+readonly GREEN=$'\033[0;32m'
+readonly RED=$'\033[0;31m'
+readonly NC=$'\033[0m'
+readonly SPINNER_CHARS=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+
+draw_progress_bar() {
+    local percent=$1
+    local width=20
+    local filled
+    if (( percent >= 100 )); then
+        filled=$width
+    else
+        filled=$(( percent * width / 100 ))
+    fi
+    local empty=$(( width - filled ))
+    local bar=""
+    for ((i=0; i<filled; i++)); do bar+="█"; done
+    for ((i=0; i<empty; i++)); do bar+="░"; done
+    printf "%s %3d%%" "$bar" "$percent"
+}
+
+run_stage() {
+    local stage_name="$1"
+    local stage_func="$2"
+
+    local pipe_dir=$(mktemp -d)
+    local pipe="$pipe_dir/output"
+    mkfifo "$pipe"
+
+    (
+        update_progress() {
+            local current=$1
+            local total=$2
+            local percent=$(( current * 100 / total ))
+            echo "PROGRESS:$percent"
+        }
+        run_substage() {
+            local message="$1"
+            echo "SUBSTAGE:$message"
+        }
+        $stage_func
+    ) > "$pipe" &
+    local task_pid=$!
+
+    exec 3< "$pipe"
+
+    local substages_count=0
+    local current_progress=0
+    local i=0
+
+    spinner_char="${SPINNER_CHARS[0]}"
+    progress_bar=$(draw_progress_bar 0)
+    printf "%s %s %s\n" "$spinner_char" "$stage_name" "$progress_bar"
+
+    while true; do
+        if ! kill -0 "$task_pid" 2>/dev/null; then
+            while read -t 0.1 -r line <&3; do
+                case "$line" in
+                    PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                    SUBSTAGE:*)
+                        printf "  • %s\n\r" "${line#SUBSTAGE:}"
+                        ((substages_count++))
+                        ;;
+                esac
+            done
+            break
+        fi
+
+        if read -t 0.1 -r line <&3; then
+            case "$line" in
+                PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                SUBSTAGE:*)
+                    printf "  • %s\n\r" "${line#SUBSTAGE:}"
+                    ((substages_count++))
+                    ;;
+            esac
+        fi
+
+        if [[ $substages_count -ge 0 ]]; then
+            printf "\033[%dA" "$((substages_count + 1))"
+        fi
+        printf "\r"
+        spinner_char="${SPINNER_CHARS[$i]}"
+        progress_bar=$(draw_progress_bar "$current_progress")
+        printf "%s %s %s" "$spinner_char" "$stage_name" "$progress_bar"
+        printf "\033[K"
+        if [[ $substages_count -ge 0 ]]; then
+            printf "\033[%dB" "$((substages_count + 1))"
+        fi
+        printf "\r"
+
+        i=$(( (i + 1) % ${#SPINNER_CHARS[@]} ))
+    done
+
+    exec 3<&-
+    wait "$task_pid"
+    local exit_code=$?
+
+    if [[ $exit_code -eq 0 ]]; then
+        result_symbol="${GREEN}✓${NC}"
+    else
+        result_symbol="${RED}✗${NC}"
+    fi
+
+    printf "\033[%dA" "$((substages_count + 1))"
+    printf "\r"
+    progress_bar=$(draw_progress_bar "$current_progress")
+    printf "%s %s %s" "$result_symbol" "$stage_name" "$progress_bar"
+    printf "\033[K"
+    printf "\033[%dB" "$((substages_count + 1))"
+
+    rm -rf "$pipe_dir"
+    return $exit_code
+}
