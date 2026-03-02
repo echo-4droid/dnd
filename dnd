@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# dnd — deployment tool
+# Версия: 0.3.0
+#
+
+SCRIPT_VERSION="0.3.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_help() {
+    cat <<EOF
+Использование: dnd <command> [OPTIONS]
+
+Commands:
+  deploy    Run deployment
+  logs      Manage deployment logs
+
+Run 'dnd <command> --help' for more information about a command.
+
+Examples:
+  dnd deploy --net -U admin -H example.com -p 22 \\
+      -D MyApp -d /opt/myapp -s myapp -e production
+  dnd logs --list
+  dnd logs --clear
+EOF
+}
+
+show_version() {
+    echo "dnd version $SCRIPT_VERSION"
+}
+
+if [[ $# -eq 0 ]]; then
+    show_help
+    exit 1
+fi
+
+command="$1"
+shift
+
+case "$command" in
+    deploy)
+        source "$SCRIPT_DIR/lib/commands/deploy.sh"
+        run_deploy "$@"
+        ;;
+    logs)
+        source "$SCRIPT_DIR/lib/commands/logs.sh"
+        run_logs "$@"
+        ;;
+    -h|--help)
+        show_help
+        exit 0
+        ;;
+    -v|--version)
+        show_version
+        exit 0
+        ;;
+    *)
+        echo "Error: unknown command '$command'" >&2
+        show_help >&2
+        exit 1
+        ;;
+esac

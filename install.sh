@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 
 # =============================================================================
-# Install script for deploy.sh
+# Install script for dnd
 # =============================================================================
-# Automatically installs all required dependencies for deploy.sh
+# Automatically installs all required dependencies for dnd
 # Supports: Ubuntu, Debian, CentOS, RHEL, Fedora, WSL
 # 
 # Installs automatically:
-#   - curl, zip, ssh, sshpass
+#   - curl, zip, ssh, sshpass, rsync
 # 
 # Checks and requires (not installed automatically):
 #   - git (version checked)
 #   - .NET SDK (version checked)
+#   - ping (iputils)
 # =============================================================================
 
 set -euo pipefail
@@ -151,6 +152,32 @@ install_sshpass() {
     fi
 }
 
+# Check and install rsync
+install_rsync() {
+    log_info "Checking rsync..."
+    if command_exists rsync; then
+        log_done "rsync already installed"
+    else
+        install_packages rsync
+    fi
+}
+
+# Check for ping (required, but not installed automatically)
+check_ping() {
+    log_info "Checking ping..."
+    if command_exists ping; then
+        log_done "ping already installed"
+    else
+        log_fail "ping is not installed!"
+        log_info "Please install ping manually:"
+        log_info "  Ubuntu/Debian: sudo apt install iputils-ping"
+        log_info "  CentOS/RHEL: sudo yum install iputils"
+        log_info "  Fedora: sudo dnf install iputils"
+        log_info "  Arch: sudo pacman -S iputils"
+        exit 1
+    fi
+}
+
 # Check and install ssh (openssh-client)
 install_ssh() {
     log_info "Checking SSH client..."
@@ -211,31 +238,31 @@ check_dotnet() {
     fi
 }
 
-# Create global alias for deploy.sh
+# Create global alias for dnd
 create_alias() {
     local script_dir
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    local script_path="${script_dir}/deploy.sh"
+    local script_path="${script_dir}/dnd"
     
-    log_info "Setting up global deploy alias..."
+    log_info "Setting up global dnd command..."
     
     # Check if script is in PATH
     if echo "$PATH" | grep -q "$script_dir"; then
         log_done "Script directory already in PATH"
     else
         log_info "Creating symlink in /usr/local/bin..."
-        if sudo ln -sf "$script_path" /usr/local/bin/deploy 2>/dev/null; then
-            log_done "Created symlink: /usr/local/bin/deploy -> $script_path"
-            log_info "You can now run 'deploy' from anywhere"
+        if sudo ln -sf "$script_path" /usr/local/bin/dnd 2>/dev/null; then
+            log_done "Created symlink: /usr/local/bin/dnd -> $script_path"
+            log_info "Note: dnd is now accessible globally"
         else
             log_warn "Could not create symlink. You may need to add the directory to PATH manually."
             log_info "Add to ~/.bashrc: export PATH=\"\$PATH:${script_dir}\""
         fi
     fi
     
-    # Make deploy.sh executable
+    # Make dnd executable
     if chmod +x "$script_path" 2>/dev/null; then
-        log_done "Made deploy.sh executable"
+        log_done "Made dnd executable"
     fi
 }
 
@@ -250,14 +277,18 @@ print_summary() {
     echo ""
     echo "Next steps:"
     echo "  1. Run 'source ~/.bashrc' to update your PATH"
-    echo "  2. Run 'deploy --help' to see usage instructions"
-    echo "  3. Run 'deploy --version' to verify installation"
+    echo "  2. Run 'dnd --help' to see usage instructions"
+    echo "  3. Run 'dnd --version' to verify installation"
     echo ""
     echo "Example usage:"
-    echo "  deploy -U user -H example.com -p 22 \\"
+    echo "  dnd deploy --net -U user -H example.com -p 22 \\"
     echo "    -D path/to/project \\"
     echo "    -d /var/www/myapp \\"
     echo "    -s myapp.service"
+    echo ""
+    echo "Manage logs:"
+    echo "  dnd logs --list"
+    echo "  dnd logs --clear"
     echo ""
     echo "=============================================="
 }
@@ -269,7 +300,7 @@ print_summary() {
 main() {
     echo ""
     echo "=============================================="
-    echo "     deploy.sh Installation Script           "
+    echo "     dnd Installation Script                 "
     echo "=============================================="
     echo ""
 
@@ -284,14 +315,16 @@ main() {
     install_zip
     install_ssh
     install_sshpass
+    install_rsync
 
     echo ""
     log_info "Checking required dependencies..."
     echo ""
 
-    # Check for git and .NET (not installed automatically)
+    # Check for git, .NET and ping (not installed automatically)
     check_git
     check_dotnet
+    check_ping
 
     # Create global alias
     echo ""

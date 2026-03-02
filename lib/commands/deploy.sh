@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Deploy command implementation
+
+source "$SCRIPT_DIR/lib/log.sh"
+source "$SCRIPT_DIR/lib/ui.sh"
+source "$SCRIPT_DIR/lib/git.sh"
+source "$SCRIPT_DIR/lib/pipelines/net.sh"
+
+show_deploy_help() {
+    cat <<EOF
+Использование: dnd deploy [OPTIONS]
+
+Pipeline options:
+  --net              Deploy .NET application
+
+.NET pipeline options:
+  -U USER            SSH user (required)
+  -H HOST            SSH host (required)
+  -p PORT            SSH port (default: 22)
+  -D PATH            Local project path (required)
+  -d PATH            Remote deploy path (required)
+  -s NAME            Systemd service name (required)
+  -e ENV             Environment (production, staging, etc.)
+  -r REGION          Region for configuration
+
+Other options:
+  -h, --help         Show this help
+  -v, --version      Show version
+
+Examples:
+  dnd deploy --net -U admin -H example.com -p 22 \\
+      -D MyApp -d /opt/myapp -s myapp -e production -r EU
+EOF
+}
+
+run_deploy() {
+    if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+        show_deploy_help
+        exit 0
+    fi
+    
+    if [[ "${1:-}" == "-v" || "${1:-}" == "--version" ]]; then
+        echo "dnd version $SCRIPT_VERSION"
+        exit 0
+    fi
+    
+    local pipeline=""
+    
+    if [[ "${1:-}" == "--net" ]]; then
+        pipeline="net"
+        shift
+    fi
+    
+    if [[ -z "$pipeline" ]]; then
+        echo "Error: pipeline not specified. Use --net for .NET deployment." >&2
+        echo "Run 'dnd deploy --help' for more information." >&2
+        exit 1
+    fi
+    
+    FULL_COMMAND="dnd deploy --net $*"
+    
+    while getopts "U:H:p:D:d:s:e:r:hv" opt; do
+        case "$opt" in
+            U) SSH_USER="$OPTARG" ;;
+            H) SSH_HOST="$OPTARG" ;;
+            p) SSH_PORT="$OPTARG" ;;
+            D) PROJECT_PATH="$OPTARG" ;;
+            d) DEPLOY_PATH="$OPTARG" ;;
+            s) SERVICE_NAME="$OPTARG" ;;
+            e) ENVIRONMENT="$OPTARG" ;;
+            r) REGION="$OPTARG" ;;
+            h) show_deploy_help; exit 0 ;;
+            v) echo "dnd version $SCRIPT_VERSION"; exit 0 ;;
+            ?) show_deploy_help >&2; exit 1 ;;
+        esac
+    done
+    
+    if [[ -z "$SSH_USER" || -z "$SSH_HOST" || -z "$PROJECT_PATH" || -z "$DEPLOY_PATH" || -z "$SERVICE_NAME" ]]; then
+        echo "Error: missing required parameters." >&2
+        show_deploy_help >&2
+        exit 1
+    fi
+    
+    check_deploy_dependencies
+    
+    read -sp "Password for sudo on remote server: " SUDO_PASSWORD
+    echo
+    
+    PIPELINE="$pipeline"
+    log_init
+    
+    hide_cursor
+    trap 'show_cursor; log_close 1; exit' INT TERM EXIT
+    
+    local rollback_needed=false
+    BACKUP_PATH=""
+    WORKTREE_DIR=""
+    
+    run_stage_with_log "Валидация аргументов" stage_validate_args || exit 1
+    run_stage_with_log "Проверка подключения к серверу" stage_check_connection || exit 1
+    
+    run_stage_with_log "Подготовка worktree" create_worktree || {
+        echo "  Не удалось создать worktree, выход." >&2
+        log_close 1
+        exit 1
+    }
+    
+    run_stage_with_log "Сборка" stage_build || rollback_needed=true
+    if ! $rollback_needed; then
+        run_stage_with_log "Архивация" stage_archive || rollback_needed=true
+    fi
+    if ! $rollback_needed; then
+        run_stage_with_log "Загрузка на сервер" stage_upload || rollback_needed=true
+    fi
+    if ! $rollback_needed; then
+        run_stage_with_log "Бэкап текущей версии" stage_backup || rollback_needed=true
+    fi
+    if ! $rollback_needed; then
+        run_stage_with_log "Деплой" stage_deploy || rollback_needed=true
+    fi
+    if ! $rollback_needed; then
+        run_stage_with_log "Проверка" stage_verify || rollback_needed=true
+    fi
+    
+    if $rollback_needed; then
+        echo
+        echo "  Обнаружена ошибка, запускается откат..."
+        run_stage_with_log "Откат" stage_rollback || {
+            echo "  Критическая ошибка при откате! Требуется ручное вмешательство." >&2
+            log_close 1
+            exit 1
+        }
+        echo "  Откат выполнен. Деплой не удался."
+        log_close 1
+        exit 1
+    fi
+    
+    run_stage_with_log "Очистка worktree" remove_worktree
+    
+    printf "\r\n"
+    
+    show_cursor
+    trap - INT TERM EXIT
+    log_close 0
+}
+
+run_stage_with_log() {
+    local stage_name="$1"
+    local stage_func="$2"
+    
+    log_write ""
+    log_write "[STAGE] $stage_name"
+    
+    local result
+    if run_stage "$stage_name" "$stage_func" 2>&1 | tee -a "$LOG_FILE"; then
+        log_write "[STAGE] $stage_name: SUCCESS"
+        return 0
+    else
+        log_write "[STAGE] $stage_name: FAILED"
+        return 1
+    fi
+}
+
+check_deploy_dependencies() {
+    local deps=("dotnet" "ssh" "rsync" "zip" "ping")
+    for cmd in "${deps[@]}"; do
+        if ! command -v "$cmd" &>/dev/null; then
+            echo "Ошибка: не найден '$cmd'. Установите его и повторите попытку." >&2
+            exit 1
+        fi
+    done
+}
