@@ -151,7 +151,7 @@ stage_deploy() {
 stage_verify() {
     run_substage "Проверка статуса сервиса"
     local status
-    status=$(ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "systemctl is-active '$SERVICE_NAME'")
+    status=$(ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "echo '$SUDO_PASSWORD' | sudo -S systemctl is-active '$SERVICE_NAME'")
     if [ "$status" != "active" ]; then
         echo "Ошибка: сервис не активен (статус: $status)" >&2
         exit 1
