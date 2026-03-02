@@ -17,7 +17,7 @@ stage_validate_args() {
         echo "Ошибка: директория проекта '$PROJECT_PATH' не найдена" >&2
         exit 1
     fi
-    PROJECT_PATH=$(realpath "$PROJECT_PATH")
+    PROJECT_PATH=$(cd "$PROJECT_PATH" && pwd)
     update_progress 75 100
 
     run_substage "Проверка доступности инструментов"
@@ -45,16 +45,6 @@ stage_check_connection() {
 
     run_substage "Проверка наличия необходимых команд на сервере"
     ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "command -v unzip &>/dev/null || { echo 'unzip missing' >&2; exit 1; }"
-    update_progress 100 100
-}
-
-create_worktree() {
-    WORKTREE_DIR=$(mktemp -d)
-    run_substage "Создание временной директории: $(basename "$WORKTREE_DIR")"
-    update_progress 50 100
-
-    run_substage "Копирование файлов проекта"
-    rsync -a --exclude='bin' --exclude='obj' "$PROJECT_PATH/" "$WORKTREE_DIR/"
     update_progress 100 100
 }
 
@@ -195,14 +185,4 @@ stage_rollback() {
     ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
         "echo '$SUDO_PASSWORD' | sudo -S systemctl start '$SERVICE_NAME'"
     update_progress 100 100
-}
-
-remove_worktree() {
-    if [ -n "$WORKTREE_DIR" ] && [ -d "$WORKTREE_DIR" ]; then
-        run_substage "Удаление временной директории"
-        rm -rf "$WORKTREE_DIR"
-        update_progress 100 100
-    else
-        update_progress 100 100
-    fi
 }
