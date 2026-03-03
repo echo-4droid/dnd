@@ -208,3 +208,48 @@ stage_rollback() {
     run_sudo "systemctl start '$SERVICE_NAME'"
     update_progress 100 100
 }
+
+cleanup_local() {
+    if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
+        run_substage "Удаление worktree"
+        git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
+        update_progress 50 100
+        
+        run_substage "Удаление временной ветки"
+        git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" 2>/dev/null || true
+    fi
+    update_progress 100 100
+}
+
+cleanup_server() {
+    run_substage "Удаление временных файлов на сервере"
+    run_sudo "rm -f /tmp/app.zip" 2>/dev/null || true
+    update_progress 50 100
+    
+    if [[ -n "$BACKUP_PATH" ]]; then
+        run_substage "Удаление backup"
+        run_sudo "rm -rf '$BACKUP_PATH'" 2>/dev/null || true
+    fi
+    update_progress 100 100
+}
+
+cleanup_rollback() {
+    run_substage "Остановка сервиса"
+    run_sudo "systemctl stop '$SERVICE_NAME' || true"
+    update_progress 20 100
+    
+    run_substage "Восстановление из backup"
+    run_sudo "rm -rf '$DEPLOY_PATH'" 2>/dev/null || true
+    if [[ -n "$BACKUP_PATH" ]]; then
+        run_sudo "mv '$BACKUP_PATH' '$DEPLOY_PATH'" 2>/dev/null || true
+    fi
+    update_progress 50 100
+    
+    run_substage "Запуск сервиса"
+    run_sudo "systemctl start '$SERVICE_NAME'" 2>/dev/null || true
+    update_progress 75 100
+    
+    run_substage "Удаление временных файлов"
+    run_sudo "rm -f /tmp/app.zip" 2>/dev/null || true
+    update_progress 100 100
+}

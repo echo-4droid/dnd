@@ -93,9 +93,11 @@ run_deploy() {
     log_init
     
     hide_cursor
-    trap 'show_cursor; log_close 1; exit' INT TERM EXIT
+    trap 'handle_interrupt' INT TERM
+    trap 'handle_exit' EXIT
     
     local rollback_needed=false
+    CLEANUP_SERVER=false
     BACKUP_PATH=""
     WORKTREE_DIR=""
     
@@ -109,21 +111,28 @@ run_deploy() {
     }
     
     run_stage_with_log "Сборка" stage_build || rollback_needed=true
+    if $INTERRUPTED; then handle_interrupt; fi
     if ! $rollback_needed; then
         run_stage_with_log "Архивация" stage_archive || rollback_needed=true
     fi
+    if $INTERRUPTED; then handle_interrupt; fi
     if ! $rollback_needed; then
         run_stage_with_log "Загрузка на сервер" stage_upload || rollback_needed=true
+        CLEANUP_SERVER=true
     fi
+    if $INTERRUPTED; then handle_interrupt; fi
     if ! $rollback_needed; then
         run_stage_with_log "Бэкап текущей версии" stage_backup || rollback_needed=true
     fi
+    if $INTERRUPTED; then handle_interrupt; fi
     if ! $rollback_needed; then
         run_stage_with_log "Деплой" stage_deploy || rollback_needed=true
     fi
+    if $INTERRUPTED; then handle_interrupt; fi
     if ! $rollback_needed; then
         run_stage_with_log "Проверка" stage_verify || rollback_needed=true
     fi
+    if $INTERRUPTED; then handle_interrupt; fi
     
     if $rollback_needed; then
         echo
@@ -147,6 +156,57 @@ run_deploy() {
     log_close 0
 }
 
+handle_interrupt() {
+    show_cursor
+    printf "\n"
+    
+    if [[ -n "$BACKUP_PATH" ]]; then
+        run_cleanup_stage "rollback"
+    elif $CLEANUP_SERVER; then
+        run_cleanup_stage "server"
+    fi
+    
+    run_cleanup_stage "local"
+    log_close 130
+    exit 130
+}
+
+handle_exit() {
+    local exit_code=$?
+    show_cursor
+    if [[ $exit_code -ne 0 && $exit_code -ne 130 ]]; then
+        if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
+            cleanup_local_silent
+        fi
+    fi
+    log_close $exit_code
+}
+
+run_cleanup_stage() {
+    local type="$1"
+    local stage_name
+    
+    case "$type" in
+        "rollback")
+            stage_name="Откат"
+            run_stage "$stage_name" cleanup_rollback || true
+            ;;
+        "server")
+            stage_name="Очистка сервера"
+            run_stage "$stage_name" cleanup_server || true
+            ;;
+        "local")
+            stage_name="Очистка"
+            run_stage "$stage_name" cleanup_local || true
+            ;;
+    esac
+}
+
+cleanup_local_silent() {
+    git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
+    git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" 2>/dev/null || true
+}
+
 run_stage_with_log() {
     local stage_name="$1"
     local stage_func="$2"
@@ -154,8 +214,7 @@ run_stage_with_log() {
     log_write ""
     log_write "[STAGE] $stage_name"
     
-    local result
-    if run_stage "$stage_name" "$stage_func" 2>&1 | tee -a "$LOG_FILE"; then
+    if run_stage "$stage_name" "$stage_func"; then
         log_write "[STAGE] $stage_name: SUCCESS"
         return 0
     else

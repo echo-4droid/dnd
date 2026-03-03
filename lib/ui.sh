@@ -2,10 +2,12 @@
 # UI functions for progress display
 
 hide_cursor() {
+    stty -echoctl 2>/dev/null || true
     printf '\033[?25l'
 }
 
 show_cursor() {
+    stty echoctl 2>/dev/null || true
     printf '\033[?25h'
 }
 
@@ -30,15 +32,26 @@ draw_progress_bar() {
     printf "%s %3d%%" "$bar" "$percent"
 }
 
+INTERRUPTED=false
+STAGE_INTERRUPTED=false
+
 run_stage() {
     local stage_name="$1"
     local stage_func="$2"
+    
+    local _raw_trap=$(trap -p INT)
+    local saved_int_handler="${_raw_trap#trap -- \'}"
+    saved_int_handler="${saved_int_handler%\'*}"
+    
+    STAGE_INTERRUPTED=false
+    trap 'STAGE_INTERRUPTED=true' INT
 
     local pipe_dir=$(mktemp -d)
     local pipe="$pipe_dir/output"
     mkfifo "$pipe"
 
     (
+        trap 'exit 130' INT
         update_progress() {
             local current=$1
             local total=$2
@@ -57,6 +70,7 @@ run_stage() {
 
     local substages_count=0
     local current_progress=0
+    local interrupted_shown=false
     local i=0
 
     spinner_char="${SPINNER_CHARS[0]}"
@@ -64,6 +78,12 @@ run_stage() {
     printf "%s %s %s\n" "$spinner_char" "$stage_name" "$progress_bar"
 
     while true; do
+        if $STAGE_INTERRUPTED && ! $interrupted_shown; then
+            printf "  ${RED}• Прервано пользователем${NC}\n"
+            ((substages_count++))
+            interrupted_shown=true
+        fi
+        
         if ! kill -0 "$task_pid" 2>/dev/null; then
             while read -t 0.1 -r line <&3; do
                 case "$line" in
@@ -114,8 +134,21 @@ run_stage() {
     exec 3<&-
     wait "$task_pid"
     local exit_code=$?
+    
+    if [[ -n "$saved_int_handler" ]]; then
+        trap "$saved_int_handler" INT
+    else
+        trap - INT
+    fi
 
-    if [[ $exit_code -eq 0 ]]; then
+    if [[ $exit_code -eq 130 ]]; then
+        INTERRUPTED=true
+        if ! $interrupted_shown; then
+            printf "  ${RED}• Прервано пользователем${NC}\n"
+            ((substages_count++))
+        fi
+        result_symbol="${RED}✗${NC}"
+    elif [[ $exit_code -eq 0 ]]; then
         result_symbol="${GREEN}✓${NC}"
     else
         result_symbol="${RED}✗${NC}"
@@ -127,6 +160,7 @@ run_stage() {
     printf "%s %s %s" "$result_symbol" "$stage_name" "$progress_bar"
     printf "\033[K"
     printf "\033[%dB" "$((substages_count + 1))"
+    printf "\r"
 
     rm -rf "$pipe_dir"
     return $exit_code
