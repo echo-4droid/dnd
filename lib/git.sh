@@ -8,8 +8,12 @@ find_git_root() {
     local dir="${PROJECT_PATH:-$(pwd)}"
     local levels=0
     
+    if [[ -d "$dir" ]]; then
+        dir="$(cd "$dir" && pwd)"
+    fi
+    
     while [[ $levels -le 3 ]]; do
-        if [[ -d "$dir/.git" ]]; then
+        if [[ -e "$dir/.git" ]]; then
             GIT_ROOT="$dir"
             return 0
         fi
@@ -23,7 +27,7 @@ find_git_root() {
 create_worktree() {
     run_substage "Поиск корня репозитория"
     if ! find_git_root; then
-        echo "Ошибка: git репозиторий не найден (проверено 3 уровня вверх)" >&2
+        echo "SUBSTAGE:ERROR: git репозиторий не найден (проверено 3 уровня вверх)"
         exit 1
     fi
     update_progress 20 100
@@ -39,7 +43,7 @@ create_worktree() {
 
     run_substage "Создание worktree: $WORKTREE_BRANCH"
     if ! git -C "$GIT_ROOT" worktree add "$WORKTREE_DIR" -b "$WORKTREE_BRANCH" HEAD 2>/dev/null; then
-        echo "Ошибка: не удалось создать worktree" >&2
+        echo "SUBSTAGE:ERROR: не удалось создать worktree"
         exit 1
     fi
     update_progress 100 100

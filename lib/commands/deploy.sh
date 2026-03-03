@@ -17,7 +17,7 @@ Pipeline options:
   -U USER            SSH user (required)
   -H HOST            SSH host (required)
   -p PORT            SSH port (default: 22)
-  -D PATH            Local project path (required)
+  -D PATH            Local project path (default: current directory)
   -d PATH            Remote deploy path (required)
   -s NAME            Systemd service name (required)
   -e ENV             Environment (production, staging, etc.)
@@ -75,7 +75,10 @@ run_deploy() {
         esac
     done
     
-    if [[ -z "$SSH_USER" || -z "$SSH_HOST" || -z "$PROJECT_PATH" || -z "$DEPLOY_PATH" || -z "$SERVICE_NAME" ]]; then
+    PROJECT_PATH="${PROJECT_PATH:-.}"
+    SSH_PORT="${SSH_PORT:-22}"
+    
+    if [[ -z "$SSH_USER" || -z "$SSH_HOST" || -z "$DEPLOY_PATH" || -z "$SERVICE_NAME" ]]; then
         echo "Error: missing required parameters." >&2
         show_deploy_help >&2
         exit 1
@@ -162,7 +165,7 @@ run_stage_with_log() {
 }
 
 check_deploy_dependencies() {
-    local deps=("dotnet" "ssh" "rsync" "zip" "ping")
+    local deps=("dotnet" "ssh" "sshpass" "rsync" "zip" "ping")
     for cmd in "${deps[@]}"; do
         if ! command -v "$cmd" &>/dev/null; then
             echo "Ошибка: не найден '$cmd'. Установите его и повторите попытку." >&2

@@ -68,6 +68,10 @@ run_stage() {
             while read -t 0.1 -r line <&3; do
                 case "$line" in
                     PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                    SUBSTAGE:ERROR:*)
+                        printf "  ${RED}• %s${NC}\n\r" "${line#SUBSTAGE:ERROR:}"
+                        ((substages_count++))
+                        ;;
                     SUBSTAGE:*)
                         printf "  • %s\n\r" "${line#SUBSTAGE:}"
                         ((substages_count++))
@@ -80,6 +84,10 @@ run_stage() {
         if read -t 0.1 -r line <&3; then
             case "$line" in
                 PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                SUBSTAGE:ERROR:*)
+                    printf "  ${RED}• %s${NC}\n\r" "${line#SUBSTAGE:ERROR:}"
+                    ((substages_count++))
+                    ;;
                 SUBSTAGE:*)
                     printf "  • %s\n\r" "${line#SUBSTAGE:}"
                     ((substages_count++))
