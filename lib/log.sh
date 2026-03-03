@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Logging functions for deployment
 
-LOG_DIR="$HOME/.deploy/logs"
+LOG_DIR="$HOME/.dnd/logs"
 LOG_FILE=""
 
 log_init() {

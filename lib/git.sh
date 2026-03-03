@@ -33,12 +33,12 @@ create_worktree() {
     update_progress 20 100
 
     run_substage "Создание временной ветки"
-    WORKTREE_BRANCH="deploy-$(date +%Y%m%d%H%M%S)-$RANDOM"
+    WORKTREE_BRANCH="deploy/$(date +%Y%m%d%H%M%S)-$RANDOM"
     update_progress 40 100
 
     run_substage "Подготовка директории worktrees"
-    mkdir -p "$HOME/.deploy/worktrees"
-    WORKTREE_DIR="$HOME/.deploy/worktrees/$(basename "$PROJECT_PATH")-$WORKTREE_BRANCH"
+    mkdir -p "$HOME/.dnd/worktrees"
+    WORKTREE_DIR="$HOME/.dnd/worktrees/${WORKTREE_BRANCH//\//-}"
     update_progress 60 100
 
     run_substage "Создание worktree: $WORKTREE_BRANCH"

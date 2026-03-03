@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Logs command implementation
 
-LOG_DIR="$HOME/.deploy/logs"
+LOG_DIR="$HOME/.dnd/logs"
 
 show_logs_help() {
     cat <<EOF
