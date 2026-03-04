@@ -46,7 +46,17 @@ create_worktree() {
     fi
     update_progress 20 100
 
-    run_substage "Создание временной ветки"
+    local source_ref="${SOURCE_BRANCH:-HEAD}"
+    if [[ -n "$SOURCE_BRANCH" ]]; then
+        run_substage "Проверка существования ветки: $SOURCE_BRANCH"
+        if ! git -C "$GIT_ROOT" rev-parse --verify "$SOURCE_BRANCH" &>/dev/null; then
+            echo "SUBSTAGE:ERROR: ветка '$SOURCE_BRANCH' не найдена"
+            exit 1
+        fi
+    fi
+    update_progress 30 100
+
+    run_substage "Создание временной ветки от $source_ref"
     WORKTREE_BRANCH="deploy/$(date +%Y%m%d%H%M%S)-$RANDOM"
     update_progress 40 100
 
@@ -56,7 +66,7 @@ create_worktree() {
     update_progress 60 100
 
     run_substage "Создание worktree: $WORKTREE_BRANCH"
-    if ! git -C "$GIT_ROOT" worktree add "$WORKTREE_DIR" -b "$WORKTREE_BRANCH" HEAD 2>/dev/null; then
+    if ! git -C "$GIT_ROOT" worktree add "$WORKTREE_DIR" -b "$WORKTREE_BRANCH" "$source_ref" >> "$LOG_FILE" 2>&1; then
         echo "SUBSTAGE:ERROR: не удалось создать worktree"
         exit 1
     fi

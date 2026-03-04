@@ -23,6 +23,7 @@ Pipeline options:
   -s NAME            Systemd service name (required)
   -e ENV             Environment (production, staging, etc.)
   -r REGION          Region for configuration
+  -b, --branch NAME  Source branch for deployment (default: HEAD)
 
 Other options:
   -h, --help         Show this help
@@ -31,6 +32,9 @@ Other options:
 Examples:
   dnd deploy --net -U admin -H example.com -p 22 \\
       -D MyApp -d /opt/myapp -s myapp -e production -r EU
+
+  dnd deploy --net -U admin -H example.com \\
+      -d /opt/myapp -s myapp --branch develop
 EOF
 }
 
@@ -60,7 +64,13 @@ run_deploy() {
     
     FULL_COMMAND="dnd deploy --net $*"
     
-    while getopts "U:H:p:D:d:s:e:r:hv" opt; do
+    while [[ "${1:-}" == --branch ]]; do
+        shift
+        SOURCE_BRANCH="${1:-}"
+        shift
+    done
+    
+    while getopts "U:H:p:D:d:s:e:r:b:hv" opt; do
         case "$opt" in
             U) SSH_USER="$OPTARG" ;;
             H) SSH_HOST="$OPTARG" ;;
@@ -70,6 +80,7 @@ run_deploy() {
             s) SERVICE_NAME="$OPTARG" ;;
             e) ENVIRONMENT="$OPTARG" ;;
             r) REGION="$OPTARG" ;;
+            b) SOURCE_BRANCH="$OPTARG" ;;
             h) show_deploy_help; exit 0 ;;
             v) echo "dnd version $SCRIPT_VERSION"; exit 0 ;;
             ?) show_deploy_help >&2; exit 1 ;;
