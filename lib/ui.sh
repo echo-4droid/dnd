@@ -96,6 +96,10 @@ run_stage() {
                         printf "  • %s\n\r" "${line#SUBSTAGE:}"
                         ((substages_count++))
                         ;;
+                    *)
+                        printf "  %s\n\r" "$line"
+                        ((substages_count++))
+                        ;;
                 esac
             done
             break
@@ -110,6 +114,10 @@ run_stage() {
                     ;;
                 SUBSTAGE:*)
                     printf "  • %s\n\r" "${line#SUBSTAGE:}"
+                    ((substages_count++))
+                    ;;
+                *)
+                    printf "  %s\n\r" "$line"
                     ((substages_count++))
                     ;;
             esac

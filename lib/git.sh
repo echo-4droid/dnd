@@ -24,6 +24,14 @@ find_git_root() {
     return 1
 }
 
+env_save_worktree() {
+    cat > "$ENV_FILE" << EOF
+GIT_ROOT=$(printf '%q' "$GIT_ROOT")
+WORKTREE_DIR=$(printf '%q' "$WORKTREE_DIR")
+WORKTREE_BRANCH=$(printf '%q' "$WORKTREE_BRANCH")
+EOF
+}
+
 create_worktree() {
     run_substage "Поиск корня репозитория"
     if ! find_git_root; then
@@ -46,16 +54,25 @@ create_worktree() {
         echo "SUBSTAGE:ERROR: не удалось создать worktree"
         exit 1
     fi
+    env_save_worktree
     update_progress 100 100
 }
 
 remove_worktree() {
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
+    if [[ -z "$GIT_ROOT" ]]; then
+        find_git_root || return 1
+    fi
+    
     if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
         run_substage "Удаление worktree"
-        git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
+        git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force >> "$LOG_FILE" 2>&1 || true
         
         run_substage "Удаление временной ветки"
-        git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" 2>/dev/null || true
+        git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" >> "$LOG_FILE" 2>&1 || true
     fi
     update_progress 100 100
 }

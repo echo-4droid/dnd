@@ -5,6 +5,7 @@ source "$SCRIPT_DIR/lib/log.sh"
 source "$SCRIPT_DIR/lib/ui.sh"
 source "$SCRIPT_DIR/lib/git.sh"
 source "$SCRIPT_DIR/lib/pipelines/net.sh"
+source "$SCRIPT_DIR/lib/env.sh"
 
 show_deploy_help() {
     cat <<EOF
@@ -91,6 +92,7 @@ run_deploy() {
     
     PIPELINE="$pipeline"
     log_init
+    env_init
     
     hide_cursor
     trap 'handle_interrupt' INT TERM
@@ -180,6 +182,7 @@ handle_exit() {
         fi
     fi
     log_close $exit_code
+    env_close
 }
 
 run_cleanup_stage() {
@@ -203,8 +206,14 @@ run_cleanup_stage() {
 }
 
 cleanup_local_silent() {
-    git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
-    git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" 2>/dev/null || true
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
+    [[ -z "$GIT_ROOT" ]] && find_git_root
+    
+    git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force >> "$LOG_FILE" 2>&1 || rm -rf "$WORKTREE_DIR"
+    git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" >> "$LOG_FILE" 2>&1 || true
 }
 
 run_stage_with_log() {

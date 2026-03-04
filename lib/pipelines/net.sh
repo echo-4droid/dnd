@@ -210,13 +210,17 @@ stage_rollback() {
 }
 
 cleanup_local() {
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
     if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
         run_substage "Удаление worktree"
-        git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
+        git -C "$GIT_ROOT" worktree remove "$WORKTREE_DIR" --force >> "$LOG_FILE" 2>&1 || true
         update_progress 50 100
         
         run_substage "Удаление временной ветки"
-        git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" 2>/dev/null || true
+        git -C "$GIT_ROOT" branch -D "$WORKTREE_BRANCH" >> "$LOG_FILE" 2>&1 || true
     fi
     update_progress 100 100
 }
