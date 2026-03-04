@@ -91,14 +91,14 @@ stage_build() {
     fi
     
     run_substage "Восстановление пакетов (dotnet restore)"
-    if ! run_cmd dotnet restore "$WORKTREE_DIR"; then
+    if ! run_cmd dotnet restore "$WORKTREE_DIR" -r linux-x64; then
         echo "SUBSTAGE:ERROR: dotnet restore failed"
         exit 1
     fi
     update_progress 30 100
 
     run_substage "Компиляция и публикация (dotnet publish)"
-    if ! run_cmd dotnet publish "$WORKTREE_DIR" -c Release -r linux-x64 -o "$WORKTREE_DIR/publish" --self-contained; then
+    if ! run_cmd dotnet publish "$WORKTREE_DIR" -c Release -r linux-x64 -o "$WORKTREE_DIR/publish" --no-restore --self-contained; then
         echo "SUBSTAGE:ERROR: dotnet publish failed"
         exit 1
     fi
