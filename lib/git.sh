@@ -4,6 +4,26 @@
 GIT_ROOT=""
 WORKTREE_BRANCH=""
 
+run_worktree_progress() {
+    local worktree_dir="$1"
+    local branch="$2"
+    local source_ref="$3"
+    
+    log_write "[GIT] worktree add $worktree_dir -b $branch $source_ref"
+    
+    local git_cmd="git -C '$GIT_ROOT' worktree add '$worktree_dir' -b '$branch' '$source_ref'"
+    
+    while IFS= read -r line; do
+        echo "$line" >> "$LOG_FILE"
+        if [[ "$line" =~ Updating\ files:[[:space:]]+([0-9]+)% ]]; then
+            local pct=${BASH_REMATCH[1]}
+            update_progress $((10 + pct * 90 / 100)) 100
+        fi
+    done < <(stdbuf -oL script -qf /dev/null -c "$git_cmd" 2>&1 | stdbuf -oL tr '\r' '\n')
+    
+    return $?
+}
+
 find_git_root() {
     local dir="${PROJECT_PATH:-$(pwd)}"
     local levels=0
@@ -44,7 +64,7 @@ create_worktree() {
         echo "SUBSTAGE:ERROR: git репозиторий не найден (проверено 3 уровня вверх)"
         exit 1
     fi
-    update_progress 20 100
+    update_progress 2 100
 
     local source_ref="${SOURCE_BRANCH:-HEAD}"
     if [[ -n "$SOURCE_BRANCH" ]]; then
@@ -54,24 +74,23 @@ create_worktree() {
             exit 1
         fi
     fi
-    update_progress 30 100
+    update_progress 4 100
 
     run_substage "Создание временной ветки от $source_ref"
     WORKTREE_BRANCH="deploy/$(date +%Y%m%d%H%M%S)-$RANDOM"
-    update_progress 40 100
+    update_progress 6 100
 
     run_substage "Подготовка директории worktrees"
     mkdir -p "$HOME/.dnd/worktrees"
     WORKTREE_DIR="$HOME/.dnd/worktrees/${WORKTREE_BRANCH//\//-}"
-    update_progress 60 100
+    update_progress 10 100
 
     run_substage "Создание worktree: $WORKTREE_BRANCH"
-    if ! git -C "$GIT_ROOT" worktree add "$WORKTREE_DIR" -b "$WORKTREE_BRANCH" "$source_ref" >> "$LOG_FILE" 2>&1; then
+    if ! run_worktree_progress "$WORKTREE_DIR" "$WORKTREE_BRANCH" "$source_ref"; then
         echo "SUBSTAGE:ERROR: не удалось создать worktree"
         exit 1
     fi
     env_save_worktree
-    update_progress 100 100
 }
 
 remove_worktree() {
