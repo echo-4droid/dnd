@@ -8,11 +8,13 @@ show_logs_help() {
 Использование: dnd logs [OPTIONS]
 
 Options:
+  --last             Show last log file
   --list             List all log files with metadata
   --clear            Delete all log files
   -h, --help         Show this help
 
 Examples:
+  dnd logs --last
   dnd logs --list
   dnd logs --clear
 EOF
@@ -20,6 +22,9 @@ EOF
 
 run_logs() {
     case "${1:-}" in
+        --last)
+            logs_last
+            ;;
         --list)
             logs_list
             ;;
@@ -76,6 +81,22 @@ logs_list() {
     
     echo ""
     echo "Total: ${#log_files[@]} log files"
+}
+
+logs_last() {
+    if [[ ! -d "$LOG_DIR" ]]; then
+        echo "No logs directory found: $LOG_DIR" >&2
+        exit 1
+    fi
+    
+    local last_log=$(ls -t "$LOG_DIR"/*.log 2>/dev/null | head -1)
+    
+    if [[ -z "$last_log" ]]; then
+        echo "No log files found" >&2
+        exit 1
+    fi
+    
+    cat "$last_log"
 }
 
 logs_clear() {
