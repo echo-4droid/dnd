@@ -816,7 +816,6 @@ deploy() {
         && cd ${app_path} \
         && find . -mindepth 1 -delete \
         && unzip -q /home/${user}/app.zip -d ${app_path} \
-        && chown -R www-data:www-data ${app_path} \
         && systemctl start ${service_name}"
 
     progress_wrapper "Deploying ${service_name} to ${host}" \

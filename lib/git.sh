@@ -32,6 +32,12 @@ WORKTREE_BRANCH=$(printf '%q' "$WORKTREE_BRANCH")
 EOF
 }
 
+env_save_backup() {
+    cat >> "$ENV_FILE" << EOF
+BACKUP_PATH=$(printf '%q' "$BACKUP_PATH")
+EOF
+}
+
 create_worktree() {
     run_substage "Поиск корня репозитория"
     if ! find_git_root; then

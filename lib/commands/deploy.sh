@@ -177,6 +177,7 @@ handle_exit() {
     local exit_code=$?
     show_cursor
     if [[ $exit_code -ne 0 && $exit_code -ne 130 ]]; then
+        env_load
         if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
             cleanup_local_silent
         fi

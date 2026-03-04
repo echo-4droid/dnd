@@ -2,15 +2,37 @@
 # .NET deployment stages
 
 run_ssh() {
-    sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$@"
+    local actual_cmd="$1"
+    local log_cmd="${2:-$actual_cmd}"
+    log_write "[SSH] ssh -p $SSH_PORT $SSH_USER@$SSH_HOST $log_cmd"
+    sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$actual_cmd" >> "$LOG_FILE" 2>&1
 }
 
 run_scp() {
-    sshpass -p "$SUDO_PASSWORD" scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P "$SSH_PORT" "$@"
+    log_write "[SCP] scp -P $SSH_PORT $*"
+    sshpass -p "$SUDO_PASSWORD" scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P "$SSH_PORT" "$@" >> "$LOG_FILE" 2>&1
 }
 
 run_sudo() {
-    run_ssh "echo '$SUDO_PASSWORD' | sudo -S $1"
+    log_write "[SUDO] $1"
+    run_ssh "echo '$SUDO_PASSWORD' | sudo -S $1" "sudo -S $1"
+}
+
+run_ssh_output() {
+    local actual_cmd="$1"
+    local log_cmd="${2:-$actual_cmd}"
+    log_write "[SSH] ssh -p $SSH_PORT $SSH_USER@$SSH_HOST $log_cmd"
+    sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$actual_cmd" 2>> "$LOG_FILE"
+}
+
+run_sudo_output() {
+    log_write "[SUDO] $1"
+    run_ssh_output "echo '$SUDO_PASSWORD' | sudo -S $1" "sudo -S $1" | tail -n 1
+}
+
+run_cmd() {
+    log_write "[CMD] $*"
+    "$@" >> "$LOG_FILE" 2>&1
 }
 
 stage_validate_args() {
@@ -49,7 +71,7 @@ stage_check_connection() {
     update_progress 40 100
 
     run_substage "Проверка SSH аутентификации"
-    if ! run_ssh "echo OK" &>/dev/null; then
+    if ! run_ssh "echo OK"; then
         echo "SUBSTAGE:ERROR: не удаётся подключиться по SSH"
         exit 1
     fi
@@ -64,15 +86,19 @@ stage_check_connection() {
 }
 
 stage_build() {
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
     run_substage "Восстановление пакетов (dotnet restore)"
-    if ! dotnet restore "$WORKTREE_DIR" 2>&1; then
+    if ! run_cmd dotnet restore "$WORKTREE_DIR"; then
         echo "SUBSTAGE:ERROR: dotnet restore failed"
         exit 1
     fi
     update_progress 30 100
 
     run_substage "Компиляция и публикация (dotnet publish)"
-    if ! dotnet publish "$WORKTREE_DIR" -c Release -r linux-x64 -o "$WORKTREE_DIR/publish" --self-contained 2>&1; then
+    if ! run_cmd dotnet publish "$WORKTREE_DIR" -c Release -r linux-x64 -o "$WORKTREE_DIR/publish" --self-contained; then
         echo "SUBSTAGE:ERROR: dotnet publish failed"
         exit 1
     fi
@@ -80,6 +106,10 @@ stage_build() {
 }
 
 stage_archive() {
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
     local publish_dir="$WORKTREE_DIR/publish"
     
     if [[ ! -d "$publish_dir" ]]; then
@@ -119,7 +149,7 @@ stage_archive() {
 
     run_substage "Создание ZIP‑архива"
     rm -f "$WORKTREE_DIR/app.zip"
-    if ! zip -qr "$WORKTREE_DIR/app.zip" .; then
+    if ! run_cmd zip -qr "$WORKTREE_DIR/app.zip" .; then
         echo "SUBSTAGE:ERROR: Не удалось создать архив"
         exit 1
     fi
@@ -127,6 +157,10 @@ stage_archive() {
 }
 
 stage_upload() {
+    if [[ -z "$WORKTREE_DIR" ]]; then
+        env_load
+    fi
+    
     run_substage "Копирование архива на сервер"
     run_scp "$WORKTREE_DIR/app.zip" "$SSH_USER@$SSH_HOST:/tmp/app.zip"
     update_progress 100 100
@@ -140,10 +174,12 @@ stage_backup() {
         BACKUP_PATH="${DEPLOY_PATH}_backup_$(date +%Y%m%d%H%M%S)"
         run_substage "Создание резервной копии: $(basename "$BACKUP_PATH")"
         run_sudo "cp -r '$DEPLOY_PATH' '$BACKUP_PATH'"
+        env_save_backup
         update_progress 100 100
     else
         run_substage "Директория не существует, бэкап не требуется"
         BACKUP_PATH=""
+        env_save_backup
         update_progress 100 100
     fi
 }
@@ -165,10 +201,6 @@ stage_deploy() {
     run_sudo "unzip -q /tmp/app.zip -d '$DEPLOY_PATH'"
     update_progress 70 100
 
-    run_substage "Установка прав (www-data:www-data)"
-    run_sudo "chown -R www-data:www-data '$DEPLOY_PATH'"
-    update_progress 85 100
-
     run_substage "Запуск сервиса"
     run_sudo "systemctl start '$SERVICE_NAME'"
     update_progress 100 100
@@ -177,7 +209,7 @@ stage_deploy() {
 stage_verify() {
     run_substage "Проверка статуса сервиса"
     local status
-    status=$(run_sudo "systemctl is-active '$SERVICE_NAME'")
+    status=$(run_sudo_output "systemctl is-active '$SERVICE_NAME'")
     if [ "$status" != "active" ]; then
         echo "SUBSTAGE:ERROR: сервис не активен (статус: $status)"
         exit 1
@@ -186,6 +218,10 @@ stage_verify() {
 }
 
 stage_rollback() {
+    if [[ -z "$BACKUP_PATH" ]]; then
+        env_load
+    fi
+    
     if [ -z "$BACKUP_PATH" ]; then
         run_substage "Нет резервной копии для отката"
         update_progress 100 100
@@ -226,34 +262,42 @@ cleanup_local() {
 }
 
 cleanup_server() {
+    if [[ -z "$BACKUP_PATH" ]]; then
+        env_load
+    fi
+    
     run_substage "Удаление временных файлов на сервере"
-    run_sudo "rm -f /tmp/app.zip" 2>/dev/null || true
+    run_sudo "rm -f /tmp/app.zip" || true
     update_progress 50 100
     
     if [[ -n "$BACKUP_PATH" ]]; then
         run_substage "Удаление backup"
-        run_sudo "rm -rf '$BACKUP_PATH'" 2>/dev/null || true
+        run_sudo "rm -rf '$BACKUP_PATH'" || true
     fi
     update_progress 100 100
 }
 
 cleanup_rollback() {
+    if [[ -z "$BACKUP_PATH" ]]; then
+        env_load
+    fi
+    
     run_substage "Остановка сервиса"
     run_sudo "systemctl stop '$SERVICE_NAME' || true"
     update_progress 20 100
     
     run_substage "Восстановление из backup"
-    run_sudo "rm -rf '$DEPLOY_PATH'" 2>/dev/null || true
+    run_sudo "rm -rf '$DEPLOY_PATH'" || true
     if [[ -n "$BACKUP_PATH" ]]; then
-        run_sudo "mv '$BACKUP_PATH' '$DEPLOY_PATH'" 2>/dev/null || true
+        run_sudo "mv '$BACKUP_PATH' '$DEPLOY_PATH'" || true
     fi
     update_progress 50 100
     
     run_substage "Запуск сервиса"
-    run_sudo "systemctl start '$SERVICE_NAME'" 2>/dev/null || true
+    run_sudo "systemctl start '$SERVICE_NAME'" || true
     update_progress 75 100
     
     run_substage "Удаление временных файлов"
-    run_sudo "rm -f /tmp/app.zip" 2>/dev/null || true
+    run_sudo "rm -f /tmp/app.zip" || true
     update_progress 100 100
 }

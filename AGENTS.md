@@ -41,7 +41,14 @@ VAR_TWO=$'var-value-two'
 
 ## Логи
 
-- Формат лога — см. `lib/log.sh`
+- **Все команды** (dotnet, ssh, scp, sudo, zip) логируются в LOG_FILE
+- **Функции-обёртки** (lib/pipelines/net.sh):
+  - `run_ssh` — SSH команды, логирует `[SSH]`
+  - `run_scp` — SCP копирование, логирует `[SCP]`
+  - `run_sudo` — Sudo команды на сервере, логирует `[SUDO]`
+  - `run_cmd` — Локальные команды, логирует `[CMD]`
+- **Ошибки** — через `SUBSTAGE:ERROR: сообщение`
+- **Формат лога** — см. `lib/log.sh`
 
 ## Важно
 
