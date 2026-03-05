@@ -126,6 +126,67 @@ run_publish_progress() {
     return 0
 }
 
+run_archive_progress() {
+    local archive_path="$1"
+    local total_files
+    
+    total_files=$(find . -type f 2>/dev/null | wc -l)
+    [ "$total_files" -eq 0 ] && total_files=1
+    
+    log_write "[CMD] tar -cf $archive_path ."
+    rm -f "$archive_path"
+    update_progress 5 100
+    
+    while IFS= read -r pct; do
+        if [[ "$pct" =~ ^[0-9]+$ ]]; then
+            update_progress $((5 + pct * 95 / 100)) 100
+        fi
+    done < <(tar cf - . 2>> "$LOG_FILE" | pv -l -s "$total_files" -n 2>&1 > "$archive_path")
+    
+    if [[ -f "$archive_path" && -s "$archive_path" ]]; then
+        update_progress 100 100
+        return 0
+    fi
+    return 1
+}
+
+run_upload_progress() {
+    local source_file="$1"
+    local target="$2"
+    local current_pct=0
+    
+    if [[ ! -f "$source_file" ]]; then
+        log_write "[ERROR] File not found: $source_file"
+        return 1
+    fi
+    
+    local file_size
+    file_size=$(stat -c%s "$source_file" 2>/dev/null || stat -f%z "$source_file" 2>/dev/null)
+    
+    log_write "[SCP] pv -> ssh -p $SSH_PORT $source_file -> $target"
+    
+    local pipe=$(mktemp -u)
+    mkfifo "$pipe"
+    
+    (pv -n -s "$file_size" "$source_file" 2>"$pipe" | \
+     sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" \
+       "$SSH_USER@$SSH_HOST" "cat > '$target'" 2>>"$LOG_FILE") &
+    local transfer_pid=$!
+    
+    while IFS= read -r pct; do
+        if [[ "$pct" =~ ^[0-9]+$ ]] && [[ "$pct" != "$current_pct" ]]; then
+            current_pct="$pct"
+            update_progress "$pct" 100
+        fi
+    done < "$pipe"
+    
+    wait $transfer_pid
+    local exit_code=$?
+    
+    rm -f "$pipe"
+    return $exit_code
+}
+
 stage_validate_args() {
     run_substage "Проверка наличия обязательных параметров"
     update_progress 25 100
@@ -169,8 +230,8 @@ stage_check_connection() {
     update_progress 80 100
 
     run_substage "Проверка наличия необходимых команд на сервере"
-    if ! run_ssh "command -v unzip &>/dev/null"; then
-        echo "SUBSTAGE:ERROR: unzip не установлен на сервере"
+    if ! run_ssh "command -v tar &>/dev/null"; then
+        echo "SUBSTAGE:ERROR: tar не установлен на сервере"
         exit 1
     fi
     update_progress 100 100
@@ -237,18 +298,14 @@ stage_archive() {
                 rm -f "$f"
             fi
         done
-        update_progress 50 100
-    else
-        update_progress 50 100
     fi
+    update_progress 5 100
 
-    run_substage "Создание ZIP‑архива"
-    rm -f "$WORKTREE_DIR/app.zip"
-    if ! run_cmd zip -qr "$WORKTREE_DIR/app.zip" .; then
+    run_substage "Создание архива"
+    if ! run_archive_progress "$WORKTREE_DIR/app.tar"; then
         echo "SUBSTAGE:ERROR: Не удалось создать архив"
         exit 1
     fi
-    update_progress 100 100
 }
 
 stage_upload() {
@@ -257,8 +314,10 @@ stage_upload() {
     fi
     
     run_substage "Копирование архива на сервер"
-    run_scp "$WORKTREE_DIR/app.zip" "$SSH_USER@$SSH_HOST:/tmp/app.zip"
-    update_progress 100 100
+    if ! run_upload_progress "$WORKTREE_DIR/app.tar" "/tmp/app.tar"; then
+        echo "SUBSTAGE:ERROR: Не удалось загрузить архив на сервер"
+        exit 1
+    fi
 }
 
 stage_backup() {
@@ -293,7 +352,7 @@ stage_deploy() {
     update_progress 50 100
 
     run_substage "Распаковка новой версии"
-    run_sudo "unzip -q /tmp/app.zip -d '$DEPLOY_PATH'"
+    run_sudo "tar xf /tmp/app.tar -C '$DEPLOY_PATH'"
     update_progress 70 100
 
     run_substage "Запуск сервиса"
@@ -362,7 +421,7 @@ cleanup_server() {
     fi
     
     run_substage "Удаление временных файлов на сервере"
-    run_sudo "rm -f /tmp/app.zip" || true
+    run_sudo "rm -f /tmp/app.tar" || true
     update_progress 50 100
     
     if [[ -n "$BACKUP_PATH" ]]; then
@@ -393,6 +452,6 @@ cleanup_rollback() {
     update_progress 75 100
     
     run_substage "Удаление временных файлов"
-    run_sudo "rm -f /tmp/app.zip" || true
+    run_sudo "rm -f /tmp/app.tar" || true
     update_progress 100 100
 }
