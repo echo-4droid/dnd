@@ -323,13 +323,31 @@ stage_upload() {
 stage_backup() {
     run_substage "Проверка наличия текущей версии"
     if run_ssh "[ -d '$DEPLOY_PATH' ]"; then
+        update_progress 10 100
+
+        local backup_base="\$HOME/.dnd/backups/$SERVICE_NAME"
+        local backup_timestamp=$(date +%Y-%m-%d_%H-%M-%S)
+        BACKUP_PATH="$backup_base/$backup_timestamp"
+
+        run_substage "Создание структуры каталогов"
+        run_ssh "mkdir -p '$BACKUP_PATH'"
+        update_progress 20 100
+
+        run_substage "Удаление старых бекапов"
+        run_ssh "find '$backup_base' -mindepth 1 -maxdepth 1 -type d ! -name '$backup_timestamp' -exec rm -rf {} + 2>/dev/null || true"
         update_progress 30 100
 
-        BACKUP_PATH="${DEPLOY_PATH}_backup_$(date +%Y%m%d%H%M%S)"
-        run_substage "Создание резервной копии: $(basename "$BACKUP_PATH")"
-        run_sudo "cp -r '$DEPLOY_PATH' '$BACKUP_PATH'"
-        env_save_backup
+        run_substage "Создание архива: $backup_timestamp"
+        run_sudo "tar -czf /tmp/backup.tar.gz -C '$DEPLOY_PATH' ."
+        run_sudo "chown $SSH_USER:$SSH_USER /tmp/backup.tar.gz"
+        run_ssh "mv /tmp/backup.tar.gz '$BACKUP_PATH/backup.tar.gz'"
+        update_progress 70 100
+
+        run_substage "Сохранение метаданных"
+        run_ssh "echo '$DEPLOY_PATH' > '$BACKUP_PATH/.backup'"
         update_progress 100 100
+
+        env_save_backup
     else
         run_substage "Директория не существует, бэкап не требуется"
         BACKUP_PATH=""
@@ -384,15 +402,16 @@ stage_rollback() {
 
     run_substage "Остановка сервиса"
     run_sudo "systemctl stop '$SERVICE_NAME' || true"
-    update_progress 30 100
+    update_progress 25 100
 
     run_substage "Удаление текущей версии"
     run_sudo "rm -rf '$DEPLOY_PATH'"
-    update_progress 60 100
+    run_sudo "mkdir -p '$DEPLOY_PATH'"
+    update_progress 50 100
 
-    run_substage "Восстановление из резервной копии"
-    run_sudo "mv '$BACKUP_PATH' '$DEPLOY_PATH'"
-    update_progress 85 100
+    run_substage "Восстановление из архива"
+    run_sudo "tar -xzf '$BACKUP_PATH/backup.tar.gz' -C '$DEPLOY_PATH'"
+    update_progress 75 100
 
     run_substage "Запуск сервиса"
     run_sudo "systemctl start '$SERVICE_NAME'"
@@ -416,18 +435,8 @@ cleanup_local() {
 }
 
 cleanup_server() {
-    if [[ -z "$BACKUP_PATH" ]]; then
-        env_load
-    fi
-    
     run_substage "Удаление временных файлов на сервере"
     run_sudo "rm -f /tmp/app.tar" || true
-    update_progress 50 100
-    
-    if [[ -n "$BACKUP_PATH" ]]; then
-        run_substage "Удаление backup"
-        run_sudo "rm -rf '$BACKUP_PATH'" || true
-    fi
     update_progress 100 100
 }
 
