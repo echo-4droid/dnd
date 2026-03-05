@@ -87,7 +87,7 @@ run_restore() {
 
 select_service() {
     local services
-    services=$(run_ssh_output "ls -1 \$HOME/.dnd/backups/ 2>/dev/null")
+    services=$(run_ssh_output "ls -1 ~/.dnd/backups/ 2>/dev/null")
     
     if [[ -z "$services" ]]; then
         echo "No backup services found in ~/.dnd/backups/" >&2
@@ -120,7 +120,7 @@ select_service() {
 select_backup() {
     local service="$1"
     local backups
-    backups=$(run_ssh_output "ls -1r \$HOME/.dnd/backups/$service/ 2>/dev/null")
+    backups=$(run_ssh_output "ls -1r ~/.dnd/backups/'$service'/ 2>/dev/null")
     
     if [[ -z "$backups" ]]; then
         echo "No backups found for service '$service'" >&2
@@ -153,7 +153,7 @@ select_backup() {
 get_last_backup() {
     local service="$1"
     local backup
-    backup=$(run_ssh_output "ls -1t \$HOME/.dnd/backups/$service/ 2>/dev/null | head -1")
+    backup=$(run_ssh_output "ls -1t ~/.dnd/backups/'$service'/ 2>/dev/null | head -1")
     
     if [[ -z "$backup" ]]; then
         echo "No backups found for service '$service'" >&2
@@ -166,13 +166,13 @@ get_last_backup() {
 do_restore() {
     local service="$1"
     local backup="$2"
-    local backup_path="\$HOME/.dnd/backups/$service/$backup"
+    local backup_relpath=".dnd/backups/$service/$backup"
     
     echo ""
     echo "Restoring from: $backup"
     
     local deploy_path
-    deploy_path=$(run_ssh_output "cat '$backup_path/.backup' 2>/dev/null")
+    deploy_path=$(run_ssh_output "cat ~/'$backup_relpath/.backup' 2>/dev/null")
     
     if [[ -z "$deploy_path" ]]; then
         echo "Error: .backup file not found or empty" >&2
@@ -193,7 +193,7 @@ do_restore() {
     run_sudo "mkdir -p '$deploy_path'"
     
     echo "Extracting backup..."
-    run_sudo "tar -xzf '$backup_path/backup.tar.gz' -C '$deploy_path'"
+    run_sudo "tar -xzf ~/'$backup_relpath/backup.tar.gz' -C '$deploy_path'"
     
     echo "Starting service..."
     run_sudo "systemctl start '$systemd_service'"
