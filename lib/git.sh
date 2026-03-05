@@ -58,6 +58,12 @@ BACKUP_PATH=$(printf '%q' "$BACKUP_PATH")
 EOF
 }
 
+env_save_project_count() {
+    cat >> "$ENV_FILE" << EOF
+TOTAL_PROJECTS=$1
+EOF
+}
+
 create_worktree() {
     run_substage "Поиск корня репозитория"
     if ! find_git_root; then

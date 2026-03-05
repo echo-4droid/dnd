@@ -35,6 +35,97 @@ run_cmd() {
     "$@" >> "$LOG_FILE" 2>&1
 }
 
+collect_all_projects() {
+    local start_dir="$1"
+    declare -A all_projects
+    declare -a queue=()
+    
+    while IFS= read -r csproj; do
+        queue+=("$csproj")
+    done < <(find "$start_dir" -name "*.csproj" 2>/dev/null)
+    
+    while [[ ${#queue[@]} -gt 0 ]]; do
+        local current="${queue[0]}"
+        queue=("${queue[@]:1}")
+        
+        local proj_dir=$(dirname "$current")
+        local abs_path=$(cd "$proj_dir" 2>/dev/null && pwd)/$(basename "$current")
+        
+        [[ -n "${all_projects[$abs_path]}" ]] && continue
+        all_projects[$abs_path]=1
+        
+        while IFS= read -r ref; do
+            [[ "$ref" =~ ^\.\. ]] || continue
+            local ref_path=$(cd "$proj_dir" 2>/dev/null && realpath "$ref" 2>/dev/null)
+            [[ -n "$ref_path" && -f "$ref_path" ]] && queue+=("$ref_path")
+        done < <(dotnet list "$abs_path" reference 2>/dev/null)
+    done
+    
+    echo "${#all_projects[@]}"
+}
+
+run_restore_progress() {
+    local project_dir="$1"
+    local restored=0
+    local restore_failed=false
+    
+    [ -z "$TOTAL_PROJECTS" ] && TOTAL_PROJECTS=1
+    
+    log_write "[CMD] dotnet restore $project_dir -r linux-x64"
+    
+    while IFS= read -r line; do
+        echo "$line" >> "$LOG_FILE"
+        if [[ "$line" =~ Restored\ .*/([^/]+)\.csproj ]]; then
+            ((restored++))
+            update_progress $((restored * 30 / TOTAL_PROJECTS)) 100
+        fi
+        if [[ "$line" == *"error"* ]] && [[ "$line" != *"0 Error(s)"* ]]; then
+            restore_failed=true
+        fi
+    done < <(dotnet restore "$project_dir" -r linux-x64 2>&1)
+    
+    if $restore_failed; then
+        return 1
+    fi
+    update_progress 30 100
+    return 0
+}
+
+run_publish_progress() {
+    local project_dir="$1"
+    local output_dir="$2"
+    local published=0
+    local publish_failed=false
+    declare -A seen_projects
+    
+    [ -z "$TOTAL_PROJECTS" ] && TOTAL_PROJECTS=1
+    
+    log_write "[CMD] dotnet publish $project_dir -c Release -r linux-x64 -o $output_dir --no-restore --self-contained"
+    
+    local pattern="^[[:space:]]*([A-Za-z._]+) ->"
+    
+    while IFS= read -r line; do
+        echo "$line" >> "$LOG_FILE"
+        if [[ "$line" =~ $pattern ]]; then
+            local project="${BASH_REMATCH[1]}"
+            if [[ -z "${seen_projects[$project]}" ]]; then
+                seen_projects[$project]=1
+                ((published++))
+                update_progress $((30 + published * 70 / TOTAL_PROJECTS)) 100
+            fi
+        fi
+        if [[ "$line" == *"error"* ]] && [[ "$line" != *"0 Error(s)"* ]]; then
+            publish_failed=true
+        fi
+    done < <(dotnet publish "$project_dir" -c Release -r linux-x64 -o "$output_dir" --no-restore --self-contained -v minimal 2>&1)
+    
+    if $publish_failed; then
+        return 1
+    fi
+    update_progress 100 100
+    return 0
+}
+
 stage_validate_args() {
     run_substage "Проверка наличия обязательных параметров"
     update_progress 25 100
@@ -90,19 +181,23 @@ stage_build() {
         env_load
     fi
     
+    if [[ -z "$TOTAL_PROJECTS" ]]; then
+        run_substage "Анализ структуры проекта"
+        TOTAL_PROJECTS=$(collect_all_projects "$WORKTREE_DIR")
+        env_save_project_count "$TOTAL_PROJECTS"
+    fi
+    
     run_substage "Восстановление пакетов (dotnet restore)"
-    if ! run_cmd dotnet restore "$WORKTREE_DIR" -r linux-x64; then
+    if ! run_restore_progress "$WORKTREE_DIR"; then
         echo "SUBSTAGE:ERROR: dotnet restore failed"
         exit 1
     fi
-    update_progress 30 100
-
+    
     run_substage "Компиляция и публикация (dotnet publish)"
-    if ! run_cmd dotnet publish "$WORKTREE_DIR" -c Release -r linux-x64 -o "$WORKTREE_DIR/publish" --no-restore --self-contained; then
+    if ! run_publish_progress "$WORKTREE_DIR" "$WORKTREE_DIR/publish"; then
         echo "SUBSTAGE:ERROR: dotnet publish failed"
         exit 1
     fi
-    update_progress 100 100
 }
 
 stage_archive() {
