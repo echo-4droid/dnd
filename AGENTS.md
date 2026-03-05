@@ -55,3 +55,10 @@ VAR_TWO=$'var-value-two'
 - **Не использовать pipeline** (`|`) с `run_stage` — ломает обработку сигналов (trap в subshell)
 - **Не использовать `| tee`** — по той же причине
 - Ошибки stage функций выводить через `echo "SUBSTAGE:ERROR: ..."` и `exit 1`
+
+## Обработка ошибок
+
+- `< <(cmd1 | cmd2)` — теряется exit code, **правильно**: Named pipe + `wait $pid`
+- `git worktree add ... | read` — не видит `\r` обновлений, **правильно**: `script -qf` + `stdbuf -oL` + `tr '\r' '\n'`
+- `scp` через pipe — не показывает прогресс, **правильно**: `pv` + `ssh "cat >"`
+- `pv -n ... 2>&1 | ssh` — прогресс уйдёт в ssh, **правильно**: `pv -n ... 2>"$pipe" | ssh` — разделить потоки
