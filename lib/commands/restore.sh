@@ -96,7 +96,12 @@ select_service() {
     
     echo ""
     echo "Available services:"
-    echo "$services" | nl -w2 -s') '
+    
+    local i=1
+    while IFS= read -r svc; do
+        printf "  %d) %s\n" "$i" "$svc"
+        ((i++))
+    done <<< "$services"
     echo ""
     
     read -p "Select service (1-N): " choice
@@ -129,7 +134,12 @@ select_backup() {
     
     echo ""
     echo "Available backups for '$service':"
-    echo "$backups" | nl -w2 -s') '
+    
+    local i=1
+    while IFS= read -r bkp; do
+        printf "  %d) %s\n" "$i" "$bkp"
+        ((i++))
+    done <<< "$backups"
     echo ""
     
     read -p "Select backup (1-N): " choice
