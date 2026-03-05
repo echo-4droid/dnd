@@ -329,21 +329,21 @@ stage_backup() {
         BACKUP_PATH=".dnd/backups/$SERVICE_NAME/$backup_timestamp"
 
         run_substage "Создание структуры каталогов"
-        run_ssh "mkdir -p '$BACKUP_PATH'"
+        run_ssh "mkdir -p ~/'$BACKUP_PATH'"
         update_progress 20 100
 
         run_substage "Удаление старых бекапов"
-        run_ssh "find .dnd/backups/'$SERVICE_NAME' -mindepth 1 -maxdepth 1 -type d ! -name '$backup_timestamp' -exec rm -rf {} + 2>/dev/null || true"
+        run_ssh "find ~/.dnd/backups/'$SERVICE_NAME' -mindepth 1 -maxdepth 1 -type d ! -name '$backup_timestamp' -exec rm -rf {} + 2>/dev/null || true"
         update_progress 30 100
 
         run_substage "Создание архива: $backup_timestamp"
         run_sudo "tar -czf /tmp/backup.tar.gz -C '$DEPLOY_PATH' ."
         run_sudo "chown $SSH_USER:$SSH_USER /tmp/backup.tar.gz"
-        run_ssh "mv /tmp/backup.tar.gz '$BACKUP_PATH/backup.tar.gz'"
+        run_ssh "mv /tmp/backup.tar.gz ~/'$BACKUP_PATH/backup.tar.gz'"
         update_progress 70 100
 
         run_substage "Сохранение метаданных"
-        run_ssh "echo '$DEPLOY_PATH' > '$BACKUP_PATH/.backup'"
+        run_ssh "echo '$DEPLOY_PATH' > ~/'$BACKUP_PATH/.backup'"
         update_progress 100 100
 
         env_save_backup
@@ -409,7 +409,7 @@ stage_rollback() {
     update_progress 50 100
 
     run_substage "Восстановление из архива"
-    run_sudo "tar -xzf ~$SSH_USER/'$BACKUP_PATH/backup.tar.gz' -C '$DEPLOY_PATH'"
+    run_sudo "tar -xzf \$HOME/'$BACKUP_PATH/backup.tar.gz' -C '$DEPLOY_PATH'"
     update_progress 75 100
 
     run_substage "Запуск сервиса"

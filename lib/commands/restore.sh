@@ -87,22 +87,22 @@ run_restore() {
 
 select_service() {
     local services
-    services=$(run_ssh_output "ls -1 .dnd/backups/ 2>/dev/null")
+    services=$(run_ssh_output "ls -1 ~/.dnd/backups/")
     
     if [[ -z "$services" ]]; then
         echo "No backup services found in ~/.dnd/backups/" >&2
         return 1
     fi
     
-    echo ""
-    echo "Available services:"
+    echo "" >&2
+    echo "Available services:" >&2
     
     local i=1
     while IFS= read -r svc; do
-        printf "  %d) %s\n" "$i" "$svc"
+        printf "  %d) %s\n" "$i" "$svc" >&2
         ((i++))
     done <<< "$services"
-    echo ""
+    echo "" >&2
     
     read -p "Select service (1-N): " choice
     
@@ -125,22 +125,22 @@ select_service() {
 select_backup() {
     local service="$1"
     local backups
-    backups=$(run_ssh_output "ls -1r .dnd/backups/'$service'/ 2>/dev/null")
+    backups=$(run_ssh_output "ls -1r ~/.dnd/backups/'$service'/ 2>/dev/null")
     
     if [[ -z "$backups" ]]; then
         echo "No backups found for service '$service'" >&2
         return 1
     fi
     
-    echo ""
-    echo "Available backups for '$service':"
+    echo "" >&2
+    echo "Available backups for '$service':" >&2
     
     local i=1
     while IFS= read -r bkp; do
-        printf "  %d) %s\n" "$i" "$bkp"
+        printf "  %d) %s\n" "$i" "$bkp" >&2
         ((i++))
     done <<< "$backups"
-    echo ""
+    echo "" >&2
     
     read -p "Select backup (1-N): " choice
     
@@ -163,7 +163,7 @@ select_backup() {
 get_last_backup() {
     local service="$1"
     local backup
-    backup=$(run_ssh_output "ls -1t .dnd/backups/'$service'/ 2>/dev/null | head -1")
+    backup=$(run_ssh_output "ls -1t ~/.dnd/backups/'$service'/ 2>/dev/null | head -1")
     
     if [[ -z "$backup" ]]; then
         echo "No backups found for service '$service'" >&2
@@ -182,7 +182,7 @@ do_restore() {
     echo "Restoring from: $backup"
     
     local deploy_path
-    deploy_path=$(run_ssh_output "cat '$backup_relpath/.backup' 2>/dev/null")
+    deploy_path=$(run_ssh_output "cat ~/'$backup_relpath/.backup' 2>/dev/null")
     
     if [[ -z "$deploy_path" ]]; then
         echo "Error: .backup file not found or empty" >&2
@@ -203,7 +203,7 @@ do_restore() {
     run_sudo "mkdir -p '$deploy_path'"
     
     echo "Extracting backup..."
-    run_sudo "tar -xzf ~$SSH_USER/'$backup_relpath/backup.tar.gz' -C '$deploy_path'"
+    run_sudo "tar -xzf ~/'$backup_relpath/backup.tar.gz' -C '$deploy_path'"
     
     echo "Starting service..."
     run_sudo "systemctl start '$systemd_service'"
