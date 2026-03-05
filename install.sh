@@ -7,7 +7,7 @@
 # Supports: Ubuntu, Debian, CentOS, RHEL, Fedora, WSL
 # 
 # Installs automatically:
-#   - curl, zip, ssh, sshpass, rsync
+#   - curl, zip, ssh, sshpass, pv, script
 # 
 # Checks and requires (not installed automatically):
 #   - git (version checked)
@@ -159,6 +159,34 @@ install_rsync() {
         log_done "rsync already installed"
     else
         install_packages rsync
+    fi
+}
+
+# Check and install pv (pipe viewer for progress)
+install_pv() {
+    log_info "Checking pv..."
+    if command_exists pv; then
+        log_done "pv already installed"
+    else
+        install_packages pv
+    fi
+}
+
+# Check and install script (from bsdutils/util-linux)
+install_script() {
+    log_info "Checking script..."
+    if command_exists script; then
+        log_done "script already installed"
+    else
+        if [ "$PKG_MANAGER" = "apt" ]; then
+            install_packages bsdutils
+        elif [ "$PKG_MANAGER" = "yum" ] || [ "$PKG_MANAGER" = "dnf" ]; then
+            install_packages util-linux
+        elif [ "$PKG_MANAGER" = "zypper" ]; then
+            install_packages util-linux
+        elif [ "$PKG_MANAGER" = "pacman" ]; then
+            install_packages util-linux
+        fi
     fi
 }
 
@@ -315,7 +343,8 @@ main() {
     install_zip
     install_ssh
     install_sshpass
-    install_rsync
+    install_pv
+    install_script
 
     echo ""
     log_info "Checking required dependencies..."

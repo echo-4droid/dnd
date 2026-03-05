@@ -245,7 +245,7 @@ run_stage_with_log() {
 }
 
 check_deploy_dependencies() {
-    local deps=("dotnet" "ssh" "sshpass" "rsync" "zip" "ping")
+    local deps=("dotnet" "ssh" "sshpass" "script" "tar" "pv" "ping")
     for cmd in "${deps[@]}"; do
         if ! command -v "$cmd" &>/dev/null; then
             echo "Ошибка: не найден '$cmd'. Установите его и повторите попытку." >&2

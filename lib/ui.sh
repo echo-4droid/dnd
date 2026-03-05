@@ -72,6 +72,8 @@ run_stage() {
     local current_progress=0
     local interrupted_shown=false
     local i=0
+    local last_progress=""
+    local substages_buffer=()
 
     spinner_char="${SPINNER_CHARS[0]}"
     progress_bar=$(draw_progress_bar 0)
@@ -85,9 +87,9 @@ run_stage() {
         fi
         
         if ! kill -0 "$task_pid" 2>/dev/null; then
-            while read -t 0.1 -r line <&3; do
+            while read -t 0.01 -r line <&3 2>/dev/null; do
                 case "$line" in
-                    PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                    PROGRESS:*) last_progress="${line#PROGRESS:}" ;;
                     SUBSTAGE:ERROR:*)
                         printf "  ${RED}• %s${NC}\n\r" "${line#SUBSTAGE:ERROR:}"
                         ((substages_count++))
@@ -102,12 +104,26 @@ run_stage() {
                         ;;
                 esac
             done
+            if [[ -n "$last_progress" ]]; then
+                current_progress="$last_progress"
+            fi
             break
         fi
 
-        if read -t 0.1 -r line <&3; then
+        last_progress=""
+        substages_buffer=()
+        
+        while read -t 0.01 -r line <&3 2>/dev/null; do
             case "$line" in
-                PROGRESS:*) current_progress="${line#PROGRESS:}" ;;
+                PROGRESS:*) last_progress="${line#PROGRESS:}" ;;
+                SUBSTAGE:ERROR:*) substages_buffer+=("$line") ;;
+                SUBSTAGE:*) substages_buffer+=("$line") ;;
+                *) substages_buffer+=("$line") ;;
+            esac
+        done
+        
+        for line in "${substages_buffer[@]}"; do
+            case "$line" in
                 SUBSTAGE:ERROR:*)
                     printf "  ${RED}• %s${NC}\n\r" "${line#SUBSTAGE:ERROR:}"
                     ((substages_count++))
@@ -121,6 +137,10 @@ run_stage() {
                     ((substages_count++))
                     ;;
             esac
+        done
+        
+        if [[ -n "$last_progress" ]]; then
+            current_progress="$last_progress"
         fi
 
         if [[ $substages_count -ge 0 ]]; then
@@ -137,6 +157,7 @@ run_stage() {
         printf "\r"
 
         i=$(( (i + 1) % ${#SPINNER_CHARS[@]} ))
+        sleep 0.1
     done
 
     exec 3<&-
