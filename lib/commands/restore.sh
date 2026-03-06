@@ -5,6 +5,8 @@ source "$SCRIPT_DIR/lib/log.sh"
 source "$SCRIPT_DIR/lib/ui.sh"
 source "$SCRIPT_DIR/lib/pipelines/net.sh"
 
+SELECTED_RESULT=""
+
 show_restore_help() {
     cat <<EOF
 Использование: dnd restore [OPTIONS]
@@ -58,7 +60,7 @@ run_restore() {
         exit 1
     fi
     
-    read -sp "Password for sudo on remote server: " SUDO_PASSWORD
+    read -sp "Пароль: " SUDO_PASSWORD
     echo
     
     log_init
@@ -67,17 +69,21 @@ run_restore() {
     if [[ -n "$SERVICE_NAME" ]]; then
         selected_service="$SERVICE_NAME"
     else
-        selected_service=$(select_service)
-        [[ -z "$selected_service" ]] && exit 1
+        select_service
+        [[ $? -ne 0 ]] && exit 1
+        selected_service="$SELECTED_RESULT"
     fi
     
     local selected_backup
     if $use_last; then
-        selected_backup=$(get_last_backup "$selected_service")
+        get_last_backup "$selected_service"
+        [[ $? -ne 0 ]] && exit 1
+        selected_backup="$SELECTED_RESULT"
     else
-        selected_backup=$(select_backup "$selected_service")
+        select_backup "$selected_service"
+        [[ $? -ne 0 ]] && exit 1
+        selected_backup="$SELECTED_RESULT"
     fi
-    [[ -z "$selected_backup" ]] && exit 1
     
     RESTORE_SERVICE="$selected_service"
     RESTORE_BACKUP="$selected_backup"
@@ -117,29 +123,50 @@ run_stage_with_log() {
     fi
 }
 
+show_spinner() {
+    local message="$1"
+    local i=0
+    while true; do
+        printf "\r%s %s" "${SPINNER_CHARS[$((i % 10))]}" "$message" >&2
+        sleep 0.1
+        ((i++))
+    done
+}
+
 select_service() {
+    local spinner_pid
+    
+    show_spinner "Получение списка сервисов..." &
+    spinner_pid=$!
+    
     local services
     services=$(run_ssh_output "ls -1 ~/.dnd/backups/")
     
+    kill $spinner_pid 2>/dev/null
+    wait $spinner_pid 2>/dev/null
+    
     if [[ -z "$services" ]]; then
-        echo "No backup services found in ~/.dnd/backups/" >&2
+        printf "\r${RED}✗${NC} Получение списка сервисов...     \n" >&2
+        echo "  Сервисы не найдены в ~/.dnd/backups/" >&2
         return 1
     fi
     
+    printf "\r${GREEN}✓${NC} Получение списка сервисов...     \n" >&2
+    
     echo "" >&2
-    echo "Available services:" >&2
+    echo "Доступные сервисы:" >&2
     
     local i=1
     while IFS= read -r svc; do
-        printf "  %d) %s\n" "$i" "$svc" >&2
+        printf "  ${GREEN}•${NC} %d) %s\n" "$i" "$svc" >&2
         ((i++))
     done <<< "$services"
     echo "" >&2
     
-    read -p "Select service (1-N): " choice
+    read -p "Выберите сервис (1-N): " choice
     
     if [[ ! "$choice" =~ ^[0-9]+$ ]]; then
-        echo "Invalid selection" >&2
+        echo "Неверный выбор" >&2
         return 1
     fi
     
@@ -147,37 +174,49 @@ select_service() {
     selected=$(echo "$services" | sed -n "${choice}p")
     
     if [[ -z "$selected" ]]; then
-        echo "Invalid selection" >&2
+        echo "Неверный выбор" >&2
         return 1
     fi
     
-    echo "$selected"
+    SELECTED_RESULT="$selected"
+    return 0
 }
 
 select_backup() {
     local service="$1"
+    local spinner_pid
+    
+    show_spinner "Получение списка бекапов..." &
+    spinner_pid=$!
+    
     local backups
     backups=$(run_ssh_output "ls -1r ~/.dnd/backups/'$service'/ 2>/dev/null")
     
+    kill $spinner_pid 2>/dev/null
+    wait $spinner_pid 2>/dev/null
+    
     if [[ -z "$backups" ]]; then
-        echo "No backups found for service '$service'" >&2
+        printf "\r${RED}✗${NC} Получение списка бекапов...     \n" >&2
+        echo "  Бекапы не найдены для сервиса '$service'" >&2
         return 1
     fi
     
+    printf "\r${GREEN}✓${NC} Получение списка бекапов...     \n" >&2
+    
     echo "" >&2
-    echo "Available backups for '$service':" >&2
+    echo "Доступные бекапы для '$service':" >&2
     
     local i=1
     while IFS= read -r bkp; do
-        printf "  %d) %s\n" "$i" "$bkp" >&2
+        printf "  ${GREEN}•${NC} %d) %s\n" "$i" "$bkp" >&2
         ((i++))
     done <<< "$backups"
     echo "" >&2
     
-    read -p "Select backup (1-N): " choice
+    read -p "Выберите бекап (1-N): " choice
     
     if [[ ! "$choice" =~ ^[0-9]+$ ]]; then
-        echo "Invalid selection" >&2
+        echo "Неверный выбор" >&2
         return 1
     fi
     
@@ -185,24 +224,38 @@ select_backup() {
     selected=$(echo "$backups" | sed -n "${choice}p")
     
     if [[ -z "$selected" ]]; then
-        echo "Invalid selection" >&2
+        echo "Неверный выбор" >&2
         return 1
     fi
     
-    echo "$selected"
+    SELECTED_RESULT="$selected"
+    return 0
 }
 
 get_last_backup() {
     local service="$1"
+    local spinner_pid
+    
+    show_spinner "Поиск последнего бекапа..." &
+    spinner_pid=$!
+    
     local backup
     backup=$(run_ssh_output "ls -1t ~/.dnd/backups/'$service'/ 2>/dev/null | head -1")
     
+    kill $spinner_pid 2>/dev/null
+    wait $spinner_pid 2>/dev/null
+    
     if [[ -z "$backup" ]]; then
-        echo "No backups found for service '$service'" >&2
+        printf "\r${RED}✗${NC} Поиск последнего бекапа...     \n" >&2
+        echo "  Бекапы не найдены для сервиса '$service'" >&2
         return 1
     fi
     
-    echo "$backup"
+    printf "\r${GREEN}✓${NC} Поиск последнего бекапа...     \n" >&2
+    echo "  Найден: $backup" >&2
+    
+    SELECTED_RESULT="$backup"
+    return 0
 }
 
 stage_restore() {
