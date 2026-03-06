@@ -313,11 +313,28 @@ stage_upload() {
         env_load
     fi
     
-    run_substage "Копирование архива на сервер"
-    if ! run_upload_progress "$WORKTREE_DIR/app.tar" "/tmp/app.tar"; then
-        echo "SUBSTAGE:ERROR: Не удалось загрузить архив на сервер"
-        exit 1
-    fi
+    local max_attempts=2
+    local attempt=1
+    
+    while [[ $attempt -le $max_attempts ]]; do
+        if [[ $attempt -gt 1 ]]; then
+            run_substage "Повторная попытка загрузки ($attempt/$max_attempts)"
+            update_progress 0 100
+            sleep 1
+        else
+            run_substage "Копирование архива на сервер"
+        fi
+        
+        if run_upload_progress "$WORKTREE_DIR/app.tar" "/tmp/app.tar"; then
+            return 0
+        fi
+        
+        log_write "[RETRY] Upload attempt $attempt failed"
+        ((attempt++))
+    done
+    
+    echo "SUBSTAGE:ERROR: Не удалось загрузить архив на сервер после $max_attempts попыток"
+    exit 1
 }
 
 stage_backup() {
@@ -378,14 +395,31 @@ stage_deploy() {
 }
 
 stage_verify() {
-    run_substage "Проверка статуса сервиса"
-    local status
-    status=$(run_sudo_output "systemctl is-active '$SERVICE_NAME'")
-    if [ "$status" != "active" ]; then
-        echo "SUBSTAGE:ERROR: сервис не активен (статус: $status)"
-        exit 1
-    fi
-    update_progress 100 100
+    local max_attempts=3
+    local attempt=1
+    
+    while [[ $attempt -le $max_attempts ]]; do
+        if [[ $attempt -gt 1 ]]; then
+            run_substage "Повторная проверка статуса ($attempt/$max_attempts)"
+            sleep 1
+        else
+            run_substage "Проверка статуса сервиса"
+        fi
+        
+        local status
+        status=$(run_sudo_output "systemctl is-active '$SERVICE_NAME'")
+        
+        if [ "$status" == "active" ]; then
+            update_progress 100 100
+            return 0
+        fi
+        
+        log_write "[RETRY] Verify attempt $attempt failed, status: $status"
+        ((attempt++))
+    done
+    
+    echo "SUBSTAGE:ERROR: сервис не активен после $max_attempts попыток (статус: $status)"
+    exit 1
 }
 
 stage_rollback() {
