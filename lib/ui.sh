@@ -185,10 +185,17 @@ run_stage() {
 
     printf "\033[%dA" "$((substages_count + 1))"
     printf "\r"
-    progress_bar=$(draw_progress_bar "$current_progress")
-    printf "%s %s %s" "$result_symbol" "$stage_name" "$progress_bar"
-    printf "\033[K"
-    printf "\033[%dB" "$((substages_count + 1))"
+    
+    if [[ $exit_code -eq 0 ]]; then
+        printf "%s %s" "$result_symbol" "$stage_name"
+        printf "\033[J"
+        printf "\n"
+    else
+        progress_bar=$(draw_progress_bar "$current_progress")
+        printf "%s %s %s" "$result_symbol" "$stage_name" "$progress_bar"
+        printf "\033[K"
+        printf "\033[%dB" "$((substages_count + 1))"
+    fi
     printf "\r"
 
     rm -rf "$pipe_dir"

@@ -3,19 +3,25 @@
 # =============================================================================
 # Install script for dnd
 # =============================================================================
-# Automatically installs all required dependencies for dnd
+# Installation: curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/main/install.sh | bash
+#
+# What it does:
+#   1. Downloads dnd and lib/ to ~/.dnd/
+#   2. Installs system dependencies: curl, zip, ssh, sshpass, pv, script
+#   3. Checks for required tools: git, dotnet, ping
+#   4. Creates symlink: /usr/local/bin/dnd -> ~/.dnd/dnd
+#
 # Supports: Ubuntu, Debian, CentOS, RHEL, Fedora, WSL
-# 
-# Installs automatically:
-#   - curl, zip, ssh, sshpass, pv, script
-# 
-# Checks and requires (not installed automatically):
-#   - git (version checked)
-#   - .NET SDK (version checked)
-#   - ping (iputils)
 # =============================================================================
 
 set -euo pipefail
+
+# Configuration
+REPO_OWNER="echo-4droid"
+REPO_NAME="dnd"
+REPO_BRANCH="main"
+INSTALL_DIR="$HOME/.dnd"
+GITHUB_RAW="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}"
 
 # Colors
 NC='\033[0m'
@@ -49,13 +55,6 @@ log_warn() {
     echo -e "${WARN} $1"
 }
 
-# Check if running as root
-check_root() {
-    if [ "$EUID" -eq 0 ]; then
-        log_warn "Running as root is not recommended. Script will run with sudo where needed."
-    fi
-}
-
 # Detect package manager
 detect_package_manager() {
     if command -v apt &> /dev/null; then
@@ -86,12 +85,10 @@ detect_package_manager() {
     log_info "Detected package manager: $PKG_MANAGER"
 }
 
-# Check if command exists
 command_exists() {
     command -v "$1" &> /dev/null
 }
 
-# Install system packages
 install_packages() {
     local packages=("$@")
     local missing=()
@@ -111,13 +108,9 @@ install_packages() {
 
     log_info "Installing missing packages: ${missing[*]}"
 
-    # Update package list
     log_info "Updating package list..."
-    if ! eval "$PKG_UPDATE" &> /dev/null; then
-        log_warn "Failed to update package list, continuing anyway..."
-    fi
+    eval "$PKG_UPDATE" &> /dev/null || log_warn "Failed to update package list, continuing..."
 
-    # Install packages
     if eval "$PKG_INSTALL" "${missing[@]}"; then
         log_done "Successfully installed: ${missing[*]}"
         return 0
@@ -127,7 +120,90 @@ install_packages() {
     fi
 }
 
-# Check and install zip
+# =============================================================================
+# Download Functions
+# =============================================================================
+
+download_file() {
+    local remote_path="$1"
+    local local_path="$2"
+    local url="${GITHUB_RAW}/${remote_path}"
+    
+    log_info "Downloading: $remote_path"
+    
+    if curl -fsSL "$url" -o "$local_path" 2>/dev/null; then
+        return 0
+    else
+        log_fail "Failed to download: $remote_path"
+        return 1
+    fi
+}
+
+download_dnd() {
+    log_info "Downloading dnd files to $INSTALL_DIR..."
+    
+    if [ -d "$INSTALL_DIR" ]; then
+        log_info "Removing existing installation..."
+        rm -rf "$INSTALL_DIR"
+    fi
+    
+    mkdir -p "$INSTALL_DIR"
+    mkdir -p "$INSTALL_DIR/lib/commands"
+    mkdir -p "$INSTALL_DIR/lib/pipelines"
+    
+    local files=(
+        "dnd"
+        "lib/commands/deploy.sh"
+        "lib/commands/restore.sh"
+        "lib/commands/logs.sh"
+        "lib/pipelines/net.sh"
+        "lib/env.sh"
+        "lib/git.sh"
+        "lib/log.sh"
+        "lib/ui.sh"
+        "AGENTS.md"
+    )
+    
+    local failed=()
+    
+    for file in "${files[@]}"; do
+        local local_path="$INSTALL_DIR/$file"
+        local local_dir
+        local_dir=$(dirname "$local_path")
+        
+        mkdir -p "$local_dir"
+        
+        if download_file "$file" "$local_path"; then
+            :
+        else
+            failed+=("$file")
+        fi
+    done
+    
+    if [ ${#failed[@]} -gt 0 ]; then
+        log_fail "Failed to download files: ${failed[*]}"
+        return 1
+    fi
+    
+    chmod +x "$INSTALL_DIR/dnd"
+    
+    log_done "All files downloaded successfully"
+    return 0
+}
+
+# =============================================================================
+# Dependency Functions
+# =============================================================================
+
+install_curl() {
+    log_info "Checking curl..."
+    if command_exists curl; then
+        log_done "curl already installed"
+    else
+        install_packages curl
+    fi
+}
+
 install_zip() {
     log_info "Checking zip..."
     if command_exists zip; then
@@ -137,76 +213,6 @@ install_zip() {
     fi
 }
 
-# Check and install sshpass
-install_sshpass() {
-    log_info "Checking sshpass..."
-    if command_exists sshpass; then
-        log_done "sshpass already installed"
-    else
-        if ! install_packages sshpass; then
-            log_warn "sshpass not found in repositories."
-            log_info "You may need to install it manually:"
-            log_info "  Ubuntu/Debian: sudo apt install sshpass"
-            log_info "  Or build from source: https://sourceforge.net/projects/sshpass/"
-        fi
-    fi
-}
-
-# Check and install rsync
-install_rsync() {
-    log_info "Checking rsync..."
-    if command_exists rsync; then
-        log_done "rsync already installed"
-    else
-        install_packages rsync
-    fi
-}
-
-# Check and install pv (pipe viewer for progress)
-install_pv() {
-    log_info "Checking pv..."
-    if command_exists pv; then
-        log_done "pv already installed"
-    else
-        install_packages pv
-    fi
-}
-
-# Check and install script (from bsdutils/util-linux)
-install_script() {
-    log_info "Checking script..."
-    if command_exists script; then
-        log_done "script already installed"
-    else
-        if [ "$PKG_MANAGER" = "apt" ]; then
-            install_packages bsdutils
-        elif [ "$PKG_MANAGER" = "yum" ] || [ "$PKG_MANAGER" = "dnf" ]; then
-            install_packages util-linux
-        elif [ "$PKG_MANAGER" = "zypper" ]; then
-            install_packages util-linux
-        elif [ "$PKG_MANAGER" = "pacman" ]; then
-            install_packages util-linux
-        fi
-    fi
-}
-
-# Check for ping (required, but not installed automatically)
-check_ping() {
-    log_info "Checking ping..."
-    if command_exists ping; then
-        log_done "ping already installed"
-    else
-        log_fail "ping is not installed!"
-        log_info "Please install ping manually:"
-        log_info "  Ubuntu/Debian: sudo apt install iputils-ping"
-        log_info "  CentOS/RHEL: sudo yum install iputils"
-        log_info "  Fedora: sudo dnf install iputils"
-        log_info "  Arch: sudo pacman -S iputils"
-        exit 1
-    fi
-}
-
-# Check and install ssh (openssh-client)
 install_ssh() {
     log_info "Checking SSH client..."
     if command_exists ssh; then
@@ -224,17 +230,61 @@ install_ssh() {
     fi
 }
 
-# Check and install curl (for downloads)
-install_curl() {
-    log_info "Checking curl..."
-    if command_exists curl; then
-        log_done "curl already installed"
+install_sshpass() {
+    log_info "Checking sshpass..."
+    if command_exists sshpass; then
+        log_done "sshpass already installed"
     else
-        install_packages curl
+        if ! install_packages sshpass; then
+            log_warn "sshpass not found in repositories."
+            log_info "You may need to install it manually:"
+            log_info "  Ubuntu/Debian: sudo apt install sshpass"
+            log_info "  Or build from source: https://sourceforge.net/projects/sshpass/"
+        fi
     fi
 }
 
-# Check for git (required, but not installed automatically)
+install_pv() {
+    log_info "Checking pv..."
+    if command_exists pv; then
+        log_done "pv already installed"
+    else
+        install_packages pv
+    fi
+}
+
+install_script() {
+    log_info "Checking script..."
+    if command_exists script; then
+        log_done "script already installed"
+    else
+        if [ "$PKG_MANAGER" = "apt" ]; then
+            install_packages bsdutils
+        elif [ "$PKG_MANAGER" = "yum" ] || [ "$PKG_MANAGER" = "dnf" ]; then
+            install_packages util-linux
+        elif [ "$PKG_MANAGER" = "zypper" ]; then
+            install_packages util-linux
+        elif [ "$PKG_MANAGER" = "pacman" ]; then
+            install_packages util-linux
+        fi
+    fi
+}
+
+check_ping() {
+    log_info "Checking ping..."
+    if command_exists ping; then
+        log_done "ping already installed"
+    else
+        log_fail "ping is not installed!"
+        log_info "Please install ping manually:"
+        log_info "  Ubuntu/Debian: sudo apt install iputils-ping"
+        log_info "  CentOS/RHEL: sudo yum install iputils"
+        log_info "  Fedora: sudo dnf install iputils"
+        log_info "  Arch: sudo pacman -S iputils"
+        exit 1
+    fi
+}
+
 check_git() {
     log_info "Checking git..."
     if command_exists git; then
@@ -250,7 +300,6 @@ check_git() {
     fi
 }
 
-# Check for .NET SDK (required, but not installed automatically)
 check_dotnet() {
     log_info "Checking .NET SDK..."
     if command_exists dotnet; then
@@ -266,45 +315,27 @@ check_dotnet() {
     fi
 }
 
-# Create global alias for dnd
-create_alias() {
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    local script_path="${script_dir}/dnd"
+create_symlink() {
+    log_info "Creating global dnd command..."
     
-    log_info "Setting up global dnd command..."
-    
-    # Check if script is in PATH
-    if echo "$PATH" | grep -q "$script_dir"; then
-        log_done "Script directory already in PATH"
+    if sudo ln -sf "$INSTALL_DIR/dnd" /usr/local/bin/dnd 2>/dev/null; then
+        log_done "Created symlink: /usr/local/bin/dnd -> $INSTALL_DIR/dnd"
     else
-        log_info "Creating symlink in /usr/local/bin..."
-        if sudo ln -sf "$script_path" /usr/local/bin/dnd 2>/dev/null; then
-            log_done "Created symlink: /usr/local/bin/dnd -> $script_path"
-            log_info "Note: dnd is now accessible globally"
-        else
-            log_warn "Could not create symlink. You may need to add the directory to PATH manually."
-            log_info "Add to ~/.bashrc: export PATH=\"\$PATH:${script_dir}\""
-        fi
-    fi
-    
-    # Make dnd executable
-    if chmod +x "$script_path" 2>/dev/null; then
-        log_done "Made dnd executable"
+        log_warn "Could not create symlink. You may need to add dnd to PATH manually."
+        log_info "Add to ~/.bashrc: export PATH=\"\$PATH:$INSTALL_DIR\""
     fi
 }
 
-# Print installation summary
 print_summary() {
     echo ""
     echo "=============================================="
     echo "           Installation Complete!            "
     echo "=============================================="
     echo ""
-    log_done "All dependencies have been installed successfully!"
+    log_done "dnd installed to $INSTALL_DIR"
     echo ""
     echo "Next steps:"
-    echo "  1. Run 'source ~/.bashrc' to update your PATH"
+    echo "  1. Run 'source ~/.bashrc' or open new terminal"
     echo "  2. Run 'dnd --help' to see usage instructions"
     echo "  3. Run 'dnd --version' to verify installation"
     echo ""
@@ -313,6 +344,9 @@ print_summary() {
     echo "    -D path/to/project \\"
     echo "    -d /var/www/myapp \\"
     echo "    -s myapp.service"
+    echo ""
+    echo "Restore from backup:"
+    echo "  dnd restore -U user -H example.com -s myapp --last"
     echo ""
     echo "Manage logs:"
     echo "  dnd logs --list"
@@ -332,14 +366,19 @@ main() {
     echo "=============================================="
     echo ""
 
-    check_root
     detect_package_manager
 
-    log_info "Installing dependencies..."
+    echo ""
+    log_info "Step 1: Downloading dnd..."
+    echo ""
+    
+    install_curl
+    download_dnd || exit 1
+
+    echo ""
+    log_info "Step 2: Installing system dependencies..."
     echo ""
 
-    # Install core dependencies
-    install_curl
     install_zip
     install_ssh
     install_sshpass
@@ -347,21 +386,20 @@ main() {
     install_script
 
     echo ""
-    log_info "Checking required dependencies..."
+    log_info "Step 3: Checking required dependencies..."
     echo ""
 
-    # Check for git, .NET and ping (not installed automatically)
     check_git
     check_dotnet
     check_ping
 
-    # Create global alias
     echo ""
-    create_alias
+    log_info "Step 4: Creating symlink..."
+    echo ""
 
-    # Print summary
+    create_symlink
+
     print_summary
 }
 
-# Run main function
 main "$@"
