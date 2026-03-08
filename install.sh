@@ -7,7 +7,7 @@
 #
 # What it does:
 #   1. Downloads dnd and lib/ to ~/.dnd/
-#   2. Installs system dependencies: curl, zip, ssh, sshpass, pv, script
+#   2. Installs system dependencies: curl, ssh, sshpass, pv, script
 #   3. Checks for required tools: git, dotnet, ping
 #   4. Creates symlink: /usr/local/bin/dnd -> ~/.dnd/dnd
 #
@@ -204,15 +204,6 @@ install_curl() {
     fi
 }
 
-install_zip() {
-    log_info "Checking zip..."
-    if command_exists zip; then
-        log_done "zip already installed"
-    else
-        install_packages zip
-    fi
-}
-
 install_ssh() {
     log_info "Checking SSH client..."
     if command_exists ssh; then
@@ -379,7 +370,6 @@ main() {
     log_info "Step 2: Installing system dependencies..."
     echo ""
 
-    install_zip
     install_ssh
     install_sshpass
     install_pv
