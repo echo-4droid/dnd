@@ -3,7 +3,7 @@
 # =============================================================================
 # Install script for dnd
 # =============================================================================
-# Installation: curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/main/install.sh | bash
+# Installation: curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/master/install.sh | bash
 #
 # What it does:
 #   1. Downloads dnd and lib/ to ~/.dnd/
@@ -19,7 +19,7 @@ set -euo pipefail
 # Configuration
 REPO_OWNER="echo-4droid"
 REPO_NAME="dnd"
-REPO_BRANCH="main"
+REPO_BRANCH="master"
 INSTALL_DIR="$HOME/.dnd"
 GITHUB_RAW="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}"
 

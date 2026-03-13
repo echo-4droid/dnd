@@ -29,7 +29,7 @@ CLI утилита для деплоя .NET приложений на Linux-се
 ### Автоматическая установка
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/master/install.sh | bash
 ```
 
 **Что делает скрипт:**
