@@ -349,8 +349,8 @@ stage_backup() {
         run_ssh "mkdir -p ~/'$BACKUP_PATH'"
         update_progress 20 100
 
-        run_substage "Удаление старых бекапов"
-        run_ssh "find ~/.dnd/backups/'$SERVICE_NAME' -mindepth 1 -maxdepth 1 -type d ! -name '$backup_timestamp' -exec rm -rf {} + 2>/dev/null || true"
+        run_substage "Удаление старых бекапов (хранятся 3 последних)"
+        run_ssh "ls -1r ~/.dnd/backups/'$SERVICE_NAME'/ 2>/dev/null | tail -n +4 | while read old; do rm -rf ~/.dnd/backups/'$SERVICE_NAME'/\"\$old\"; done || true"
         update_progress 30 100
 
         run_substage "Создание архива: $backup_timestamp"
