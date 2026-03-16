@@ -40,9 +40,11 @@ collect_all_projects() {
     declare -A all_projects
     declare -a queue=()
     
-    while IFS= read -r csproj; do
-        queue+=("$csproj")
-    done < <(find "$start_dir" -name "*.csproj" 2>/dev/null)
+    local start_csproj
+    start_csproj=$(find "$start_dir" -maxdepth 1 -name "*.csproj" 2>/dev/null | head -1)
+    [[ -z "$start_csproj" ]] && { echo 1; return; }
+    
+    queue+=("$start_csproj")
     
     while [[ ${#queue[@]} -gt 0 ]]; do
         local current="${queue[0]}"
@@ -55,7 +57,7 @@ collect_all_projects() {
         all_projects[$abs_path]=1
         
         while IFS= read -r ref; do
-            [[ "$ref" =~ ^\.\. ]] || continue
+            [[ "$ref" =~ \.csproj$ ]] || continue
             local ref_path=$(cd "$proj_dir" 2>/dev/null && realpath "$ref" 2>/dev/null)
             [[ -n "$ref_path" && -f "$ref_path" ]] && queue+=("$ref_path")
         done < <(dotnet list "$abs_path" reference 2>/dev/null)
