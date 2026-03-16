@@ -49,6 +49,7 @@ env_save_worktree() {
 GIT_ROOT=$(printf '%q' "$GIT_ROOT")
 WORKTREE_DIR=$(printf '%q' "$WORKTREE_DIR")
 WORKTREE_BRANCH=$(printf '%q' "$WORKTREE_BRANCH")
+PROJECT_REL_PATH=$(printf '%q' "$PROJECT_REL_PATH")
 EOF
 }
 
@@ -69,6 +70,14 @@ create_worktree() {
     if ! find_git_root; then
         echo "SUBSTAGE:ERROR: git репозиторий не найден (проверено 3 уровня вверх)"
         exit 1
+    fi
+    
+    run_substage "Вычисление относительного пути проекта"
+    local abs_project_path
+    abs_project_path=$(cd "$PROJECT_PATH" 2>/dev/null && pwd)
+    PROJECT_REL_PATH="${abs_project_path#$GIT_ROOT/}"
+    if [[ "$PROJECT_REL_PATH" == "$abs_project_path" ]]; then
+        PROJECT_REL_PATH="."
     fi
     update_progress 2 100
 

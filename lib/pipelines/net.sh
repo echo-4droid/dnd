@@ -242,20 +242,25 @@ stage_build() {
         env_load
     fi
     
+    local build_path="$WORKTREE_DIR"
+    if [[ -n "$PROJECT_REL_PATH" && "$PROJECT_REL_PATH" != "." ]]; then
+        build_path="$WORKTREE_DIR/$PROJECT_REL_PATH"
+    fi
+    
     if [[ -z "$TOTAL_PROJECTS" ]]; then
         run_substage "Анализ структуры проекта"
-        TOTAL_PROJECTS=$(collect_all_projects "$WORKTREE_DIR")
+        TOTAL_PROJECTS=$(collect_all_projects "$build_path")
         env_save_project_count "$TOTAL_PROJECTS"
     fi
     
     run_substage "Восстановление пакетов (dotnet restore)"
-    if ! run_restore_progress "$WORKTREE_DIR"; then
+    if ! run_restore_progress "$build_path"; then
         echo "SUBSTAGE:ERROR: dotnet restore failed"
         exit 1
     fi
     
     run_substage "Компиляция и публикация (dotnet publish)"
-    if ! run_publish_progress "$WORKTREE_DIR" "$WORKTREE_DIR/publish"; then
+    if ! run_publish_progress "$build_path" "$WORKTREE_DIR/publish"; then
         echo "SUBSTAGE:ERROR: dotnet publish failed"
         exit 1
     fi
