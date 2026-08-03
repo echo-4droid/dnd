@@ -21,7 +21,7 @@ Pipeline options:
   -D PATH            Local project path (default: current directory)
   -d PATH            Remote deploy path (required)
   -s NAME            Systemd service name (required)
-  -e ENV             Environment (production, staging, etc.)
+  -e ENV             Environment and MSBuild DeploymentEnvironment
   -r REGION          Region for configuration
   -b, --branch NAME  Source branch for deployment (default: HEAD)
 

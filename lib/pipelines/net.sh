@@ -101,8 +101,21 @@ run_publish_progress() {
     declare -A seen_projects
     
     [ -z "$TOTAL_PROJECTS" ] && TOTAL_PROJECTS=1
+
+    local publish_args=(
+        -c Release
+        -r linux-x64
+        -o "$output_dir"
+        --no-restore
+        --self-contained
+        -v minimal
+    )
+
+    if [[ -n "${ENVIRONMENT:-}" ]]; then
+        publish_args+=("-p:DeploymentEnvironment=$ENVIRONMENT")
+    fi
     
-    log_write "[CMD] dotnet publish $project_dir -c Release -r linux-x64 -o $output_dir --no-restore --self-contained"
+    log_write "[CMD] dotnet publish $project_dir ${publish_args[*]}"
     
     local pattern="^[[:space:]]*([A-Za-z._]+) ->"
     
@@ -119,7 +132,7 @@ run_publish_progress() {
         if [[ "$line" == *"error"* ]] && [[ "$line" != *"0 Error(s)"* ]]; then
             publish_failed=true
         fi
-    done < <(dotnet publish "$project_dir" -c Release -r linux-x64 -o "$output_dir" --no-restore --self-contained -v minimal 2>&1)
+    done < <(dotnet publish "$project_dir" "${publish_args[@]}" 2>&1)
     
     if $publish_failed; then
         return 1

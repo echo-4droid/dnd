@@ -81,7 +81,7 @@ dnd deploy --net -U admin -H example.com -p 22 \
 | `-D` | Путь к проекту (локально) | Да |
 | `-d` | Путь на сервере | Да |
 | `-s` | Имя systemd сервиса | Да |
-| `-e` | Окружение (production, staging) | Нет |
+| `-e` | Окружение и MSBuild-свойство `DeploymentEnvironment` | Нет |
 | `-r` | Регион конфигурации | Нет |
 
 ### restore
