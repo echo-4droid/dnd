@@ -110,7 +110,7 @@ run_deploy() {
         exit 1
     fi
     
-    check_dependencies dotnet script tar pv ping
+    check_dependencies dotnet script tar gzip pv ping
 
     local deploy_failed=false
     CLEANUP_SERVER=false

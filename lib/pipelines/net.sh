@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # .NET deployment stages
 
+APP_ARCHIVE="app.tar.gz"
+REMOTE_ARCHIVE="/tmp/$APP_ARCHIVE"
 SSH_KEY=""
 SSH_OPTIONS=(-o StrictHostKeyChecking=no -o LogLevel=ERROR)
 DND_AGENT_PID=""
@@ -189,29 +191,38 @@ run_dotnet_progress() (
     return "$status"
 )
 
-run_archive_progress() {
+run_archive_progress() (
     local archive_path="$1"
-    local total_files
-    
-    total_files=$(find . -type f 2>/dev/null | wc -l)
-    [ "$total_files" -eq 0 ] && total_files=1
-    
-    log_write "[CMD] tar -cf $archive_path ."
-    rm -f "$archive_path"
-    update_progress 5 100
-    
-    while IFS= read -r pct; do
-        if [[ "$pct" =~ ^[0-9]+$ ]]; then
-            update_progress $((5 + pct * 95 / 100)) 100
+    local pipe_dir
+    pipe_dir=$(mktemp -d) || return 1
+    local pipe="$pipe_dir/entries"
+    trap 'rm -f "$pipe"; rmdir "$pipe_dir"' EXIT
+    mkfifo "$pipe" || return 1
+
+    local total count=0 last=5 percent
+    total=$(find . -print | wc -l)
+    (( total > 0 )) || return 1
+
+    log_write "[CMD] tar -czvf $archive_path ."
+    rm -f "$archive_path" || return 1
+    tar -czvf "$archive_path" . > "$pipe" 2>> "$LOG_FILE" &
+    local pid=$!
+
+    while IFS= read -r _; do
+        ((count++))
+        percent=$((5 + count * 95 / total))
+        if (( percent > last && percent < 100 )); then
+            update_progress "$percent" 100
+            last=$percent
         fi
-    done < <(tar cf - . 2>> "$LOG_FILE" | pv -l -s "$total_files" -n 2>&1 > "$archive_path")
-    
-    if [[ -f "$archive_path" && -s "$archive_path" ]]; then
-        update_progress 100 100
-        return 0
+    done < "$pipe"
+
+    if ! wait "$pid" || [[ ! -s "$archive_path" ]]; then
+        rm -f "$archive_path"
+        return 1
     fi
-    return 1
-}
+    update_progress 100 100
+)
 
 run_upload_progress() {
     local source_file="$1"
@@ -292,8 +303,8 @@ stage_check_connection() {
     update_progress 80 100
 
     run_substage "Проверка наличия необходимых команд на сервере"
-    if ! run_ssh "command -v tar &>/dev/null"; then
-        echo "SUBSTAGE:ERROR: tar не установлен на сервере"
+    if ! run_ssh "command -v tar >/dev/null && command -v gzip >/dev/null"; then
+        echo "SUBSTAGE:ERROR: на сервере нужны tar и gzip"
         exit 1
     fi
     update_progress 100 100
@@ -368,8 +379,8 @@ stage_archive() {
     fi
     update_progress 5 100
 
-    run_substage "Создание архива"
-    if ! run_archive_progress "$WORKTREE_DIR/app.tar"; then
+    run_substage "Создание архива $APP_ARCHIVE"
+    if ! run_archive_progress "$WORKTREE_DIR/$APP_ARCHIVE"; then
         echo "SUBSTAGE:ERROR: Не удалось создать архив"
         exit 1
     fi
@@ -392,7 +403,7 @@ stage_upload() {
             run_substage "Копирование архива на сервер"
         fi
         
-        if run_upload_progress "$WORKTREE_DIR/app.tar" "/tmp/app.tar"; then
+        if run_upload_progress "$WORKTREE_DIR/$APP_ARCHIVE" "$REMOTE_ARCHIVE"; then
             return 0
         fi
         
@@ -453,7 +464,10 @@ stage_deploy() {
     update_progress 50 100
 
     run_substage "Распаковка новой версии"
-    run_sudo "tar xf /tmp/app.tar -C '$DEPLOY_PATH'"
+    if ! run_sudo "tar -xzf '$REMOTE_ARCHIVE' -C '$DEPLOY_PATH'"; then
+        echo "SUBSTAGE:ERROR: не удалось распаковать $APP_ARCHIVE"
+        exit 1
+    fi
     update_progress 70 100
 
     run_substage "Запуск сервиса"
@@ -536,7 +550,7 @@ cleanup_local() {
 
 cleanup_server() {
     run_substage "Удаление временных файлов на сервере"
-    run_sudo "rm -f /tmp/app.tar" || true
+    run_sudo "rm -f '$REMOTE_ARCHIVE'" || true
     update_progress 100 100
 }
 
@@ -561,6 +575,6 @@ cleanup_rollback() {
     update_progress 75 100
     
     run_substage "Удаление временных файлов"
-    run_sudo "rm -f /tmp/app.tar" || true
+    run_sudo "rm -f '$REMOTE_ARCHIVE'" || true
     update_progress 100 100
 }

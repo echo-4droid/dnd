@@ -18,10 +18,12 @@ CLI утилита для деплоя .NET приложений на Linux-се
 - git
 - dotnet SDK 8.0+
 - ping (iputils)
+- tar и gzip
 
 ### На сервере
 
 - Linux (Ubuntu, Debian, CentOS)
+- tar и gzip
 - systemctl (для управления сервисами)
 
 ## Установка
@@ -72,6 +74,8 @@ dnd restore -U admin -H example.com -i ~/.ssh/id_ed25519 -s myapp --last
 Для ключа `dnd` запускает отдельный `ssh-agent` и останавливает его при выходе. В этом режиме `sshpass` не требуется.
 
 ### deploy
+
+Перед загрузкой на сервер `dnd` упаковывает сборку в `app.tar.gz`. Сжатие gzip включено по умолчанию, в том числе с `--no-backup`.
 
 Запуск деплоя с указанием пайплайна:
 
