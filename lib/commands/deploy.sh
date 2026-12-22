@@ -25,6 +25,7 @@ Pipeline options:
   -e ENV             Environment and MSBuild DeploymentEnvironment
   -r REGION          Region for configuration
   -b, --branch NAME  Source branch for deployment (default: HEAD)
+  --no-backup        Skip backup and automatic rollback
 
 Other options:
   -h, --help         Show this help
@@ -35,7 +36,7 @@ Examples:
       -D MyApp -d /opt/myapp -s myapp -e production -r EU
 
   dnd deploy --net -U admin -H example.com \\
-      -d /opt/myapp -s myapp --branch develop
+      -d /opt/myapp -s myapp --branch develop --no-backup
 EOF
 }
 
@@ -65,13 +66,8 @@ run_deploy() {
     
     FULL_COMMAND="dnd deploy --net $*"
     
-    while [[ "${1:-}" == --branch ]]; do
-        shift
-        SOURCE_BRANCH="${1:-}"
-        shift
-    done
-    
-    while getopts "U:H:p:i:D:d:s:e:r:b:hv" opt; do
+    local backup_enabled=true
+    while getopts "U:H:p:i:D:d:s:e:r:b:hv-:" opt; do
         case "$opt" in
             U) SSH_USER="$OPTARG" ;;
             H) SSH_HOST="$OPTARG" ;;
@@ -85,6 +81,22 @@ run_deploy() {
             b) SOURCE_BRANCH="$OPTARG" ;;
             h) show_deploy_help; exit 0 ;;
             v) echo "dnd version $SCRIPT_VERSION"; exit 0 ;;
+            -)
+                case "$OPTARG" in
+                    no-backup) backup_enabled=false ;;
+                    branch)
+                        if [[ -z "${!OPTIND}" || "${!OPTIND}" == -* ]]; then
+                            echo "Error: --branch requires a branch name." >&2
+                            exit 1
+                        fi
+                        SOURCE_BRANCH="${!OPTIND}"
+                        ((OPTIND++))
+                        ;;
+                    help) show_deploy_help; exit 0 ;;
+                    version) echo "dnd version $SCRIPT_VERSION"; exit 0 ;;
+                    *) echo "Error: unknown option --$OPTARG" >&2; exit 1 ;;
+                esac
+                ;;
             ?) show_deploy_help >&2; exit 1 ;;
         esac
     done
@@ -100,7 +112,7 @@ run_deploy() {
     
     check_dependencies dotnet script tar pv ping
 
-    local rollback_needed=false
+    local deploy_failed=false
     CLEANUP_SERVER=false
     BACKUP_PATH=""
     WORKTREE_DIR=""
@@ -122,32 +134,37 @@ run_deploy() {
         exit 1
     }
     
-    run_stage_with_log "Сборка" stage_build || rollback_needed=true
+    run_stage_with_log "Сборка" stage_build || deploy_failed=true
     if $INTERRUPTED; then handle_interrupt; fi
-    if ! $rollback_needed; then
-        run_stage_with_log "Архивация" stage_archive || rollback_needed=true
+    if ! $deploy_failed; then
+        run_stage_with_log "Архивация" stage_archive || deploy_failed=true
     fi
     if $INTERRUPTED; then handle_interrupt; fi
-    if ! $rollback_needed; then
-        run_stage_with_log "Загрузка на сервер" stage_upload || rollback_needed=true
+    if ! $deploy_failed; then
+        run_stage_with_log "Загрузка на сервер" stage_upload || deploy_failed=true
         CLEANUP_SERVER=true
     fi
     if $INTERRUPTED; then handle_interrupt; fi
-    if ! $rollback_needed; then
-        run_stage_with_log "Бэкап текущей версии" stage_backup || rollback_needed=true
+    if ! $deploy_failed && $backup_enabled; then
+        run_stage_with_log "Бэкап текущей версии" stage_backup || deploy_failed=true
     fi
     if $INTERRUPTED; then handle_interrupt; fi
-    if ! $rollback_needed; then
-        run_stage_with_log "Деплой" stage_deploy || rollback_needed=true
+    if ! $deploy_failed; then
+        run_stage_with_log "Деплой" stage_deploy || deploy_failed=true
     fi
     if $INTERRUPTED; then handle_interrupt; fi
-    if ! $rollback_needed; then
-        run_stage_with_log "Проверка" stage_verify || rollback_needed=true
+    if ! $deploy_failed; then
+        run_stage_with_log "Проверка" stage_verify || deploy_failed=true
     fi
     if $INTERRUPTED; then handle_interrupt; fi
     
-    if $rollback_needed; then
+    if $deploy_failed; then
         echo
+        if ! $backup_enabled; then
+            echo "  Деплой не удался. Автоматический откат отключён (--no-backup)." >&2
+            exit 1
+        fi
+
         echo "  Обнаружена ошибка, запускается откат..."
         run_stage_with_log "Откат" stage_rollback || {
             echo "  Критическая ошибка при откате! Требуется ручное вмешательство." >&2
@@ -166,7 +183,7 @@ handle_interrupt() {
     show_cursor
     printf "\n"
     
-    if [[ -n "$BACKUP_PATH" ]]; then
+    if $backup_enabled && [[ -n "$BACKUP_PATH" ]]; then
         run_cleanup_stage "rollback"
     elif $CLEANUP_SERVER; then
         run_cleanup_stage "server"
