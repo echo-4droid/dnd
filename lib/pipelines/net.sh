@@ -129,40 +129,13 @@ collect_all_projects() {
 
 run_restore_progress() {
     local project_dir="$1"
-    local restored=0
-    local restore_failed=false
-    
-    [ -z "$TOTAL_PROJECTS" ] && TOTAL_PROJECTS=1
-    
-    log_write "[CMD] dotnet restore $project_dir -r linux-x64"
-    
-    while IFS= read -r line; do
-        echo "$line" >> "$LOG_FILE"
-        if [[ "$line" =~ Restored\ .*/([^/]+)\.csproj ]]; then
-            ((restored++))
-            update_progress $((restored * 30 / TOTAL_PROJECTS)) 100
-        fi
-        if [[ "$line" == *"error"* ]] && [[ "$line" != *"0 Error(s)"* ]]; then
-            restore_failed=true
-        fi
-    done < <(dotnet restore "$project_dir" -r linux-x64 2>&1)
-    
-    if $restore_failed; then
-        return 1
-    fi
+    run_dotnet_progress restore "$project_dir" -r linux-x64 || return $?
     update_progress 30 100
-    return 0
 }
 
 run_publish_progress() {
     local project_dir="$1"
     local output_dir="$2"
-    local published=0
-    local publish_failed=false
-    declare -A seen_projects
-    
-    [ -z "$TOTAL_PROJECTS" ] && TOTAL_PROJECTS=1
-
     local publish_args=(
         -c Release
         -r linux-x64
@@ -176,31 +149,45 @@ run_publish_progress() {
         publish_args+=("-p:DeploymentEnvironment=$ENVIRONMENT")
     fi
     
-    log_write "[CMD] dotnet publish $project_dir ${publish_args[*]}"
-    
-    local pattern="^[[:space:]]*([A-Za-z._]+) ->"
-    
-    while IFS= read -r line; do
-        echo "$line" >> "$LOG_FILE"
-        if [[ "$line" =~ $pattern ]]; then
-            local project="${BASH_REMATCH[1]}"
-            if [[ -z "${seen_projects[$project]}" ]]; then
-                seen_projects[$project]=1
-                ((published++))
-                update_progress $((30 + published * 70 / TOTAL_PROJECTS)) 100
-            fi
-        fi
-        if [[ "$line" == *"error"* ]] && [[ "$line" != *"0 Error(s)"* ]]; then
-            publish_failed=true
-        fi
-    done < <(dotnet publish "$project_dir" "${publish_args[@]}" 2>&1)
-    
-    if $publish_failed; then
-        return 1
-    fi
+    run_dotnet_progress publish "$project_dir" "${publish_args[@]}" || return $?
     update_progress 100 100
-    return 0
 }
+
+run_dotnet_progress() (
+    local pipe_dir
+    pipe_dir=$(mktemp -d) || return 1
+    local pipe="$pipe_dir/output"
+    trap 'rm -f "$pipe"; rmdir "$pipe_dir"' EXIT
+    mkfifo "$pipe" || return 1
+
+    log_write "[CMD] dotnet $*"
+    dotnet "$@" > "$pipe" 2>&1 &
+    local pid=$!
+
+    local total=${TOTAL_PROJECTS:-1}
+    local count=0
+    local line project
+    declare -A seen_projects
+    local pattern="^[[:space:]]*([A-Za-z._]+) ->"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        log_write "$line"
+        if [[ "$1" == restore && "$line" =~ Restored\ .*/([^/]+)\.csproj ]]; then
+            ((count++))
+            if (( count < total )); then update_progress $((count * 30 / total)) 100; fi
+        elif [[ "$1" == publish && "$line" =~ $pattern ]]; then
+            project="${BASH_REMATCH[1]}"
+            [[ -n "${seen_projects[$project]}" ]] && continue
+            seen_projects[$project]=1
+            ((count++))
+            if (( count < total )); then update_progress $((30 + count * 70 / total)) 100; fi
+        fi
+    done < "$pipe"
+
+    local status=0
+    wait "$pid" || status=$?
+    log_write "[CMD] dotnet $1: exit $status"
+    return "$status"
+)
 
 run_archive_progress() {
     local archive_path="$1"
