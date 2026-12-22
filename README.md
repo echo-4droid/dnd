@@ -33,7 +33,7 @@ dnd deploy --help
 dnd restore --help
 ```
 
-В справке обеих команд есть `-i`, у `deploy` также есть `--no-backup`.
+В этой версии `dnd --version` выводит `dnd version 0.4.0`. В справке обеих команд есть `-i`, у `deploy` также есть `--no-backup`.
 
 Если команда не найдена или запускается другая копия, выполните `export PATH="$HOME/.dnd:$PATH"` и добавьте эту строку в `~/.bashrc`.
 
