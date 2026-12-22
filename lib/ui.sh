@@ -32,26 +32,41 @@ draw_progress_bar() {
     printf "%s %3d%%" "$bar" "$percent"
 }
 
-INTERRUPTED=false
-STAGE_INTERRUPTED=false
+run_stage_with_log() {
+    local stage_name="$1" stage_func="$2"
+
+    log_write ""
+    log_write "[STAGE] $stage_name"
+    if run_stage "$stage_name" "$stage_func"; then
+        log_write "[STAGE] $stage_name: SUCCESS"
+        return 0
+    else
+        local status=$?
+        log_write "[STAGE] $stage_name: FAILED"
+        if [[ $status -eq 130 ]]; then handle_interrupt; fi
+        return 1
+    fi
+}
 
 run_stage() {
     local stage_name="$1"
     local stage_func="$2"
     
-    local _raw_trap=$(trap -p INT)
-    local saved_int_handler="${_raw_trap#trap -- \'}"
-    saved_int_handler="${saved_int_handler%\'*}"
-    
-    STAGE_INTERRUPTED=false
-    trap 'STAGE_INTERRUPTED=true' INT
+    local saved_traps interrupted=false
+    saved_traps=$(trap -p INT TERM HUP)
+    # ssh устанавливает собственные обработчики сигналов. Для отката нужна отдельная группа процессов.
+    if [[ "$stage_func" == stage_rollback ]]; then
+        set -m
+    else
+        trap 'interrupted=true' INT TERM HUP
+    fi
 
     local pipe_dir=$(mktemp -d)
     local pipe="$pipe_dir/output"
     mkfifo "$pipe"
 
     (
-        trap 'exit 130' INT
+        if [[ "$stage_func" != stage_rollback ]]; then trap 'exit 130' INT TERM HUP; fi
         update_progress() {
             local current=$1
             local total=$2
@@ -63,8 +78,9 @@ run_stage() {
             echo "SUBSTAGE:$message"
         }
         $stage_func
-    ) > "$pipe" &
+    ) </dev/null > "$pipe" &
     local task_pid=$!
+    if [[ "$stage_func" == stage_rollback ]]; then set +m; fi
 
     exec 3< "$pipe"
 
@@ -80,7 +96,8 @@ run_stage() {
     printf "%s %s %s\n" "$spinner_char" "$stage_name" "$progress_bar"
 
     while true; do
-        if $STAGE_INTERRUPTED && ! $interrupted_shown; then
+        if $interrupted && ! $interrupted_shown; then
+            kill -TERM "$task_pid" 2>/dev/null || true
             printf "  ${RED}• Прервано пользователем${NC}\n"
             ((substages_count++))
             interrupted_shown=true
@@ -164,14 +181,8 @@ run_stage() {
     wait "$task_pid"
     local exit_code=$?
     
-    if [[ -n "$saved_int_handler" ]]; then
-        trap "$saved_int_handler" INT
-    else
-        trap - INT
-    fi
-
-    if [[ $exit_code -eq 130 ]]; then
-        INTERRUPTED=true
+    if $interrupted || [[ $exit_code -eq 130 ]]; then
+        exit_code=130
         if ! $interrupted_shown; then
             printf "  ${RED}• Прервано пользователем${NC}\n"
             ((substages_count++))
@@ -199,5 +210,7 @@ run_stage() {
     printf "\r"
 
     rm -rf "$pipe_dir"
+    eval "$saved_traps"
+    if $interrupted; then return 130; fi
     return $exit_code
 }

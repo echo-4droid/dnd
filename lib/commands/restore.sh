@@ -14,15 +14,16 @@ show_restore_help() {
 Options:
   -U USER            SSH user (required)
   -H HOST            SSH host (required)
-  -p PORT            SSH port (default: 22)
+  -p PORT            SSH port (default: SSH config with --ssh-agent, otherwise 22)
   -i PATH            SSH private key (prompts for its passphrase if encrypted)
+  --ssh-agent        Use the configured SSH agent instead of -i or a password
   -s NAME            Service name (optional, will prompt if not specified)
   --last             Automatically select last backup
   -h, --help         Show this help
 
 Examples:
   dnd restore -U admin -H example.com
-  dnd restore -U admin -H example.com -s myapp --last
+  dnd restore -U admin -H example.com --ssh-agent -s myapp --last
   dnd restore -U admin -H example.com -p 2222 -i ~/.ssh/id_ed25519 -s api
 EOF
 }
@@ -45,6 +46,7 @@ run_restore() {
             h) show_restore_help; exit 0 ;;
             -)
                 case "$OPTARG" in
+                    ssh-agent) USE_SSH_AGENT=true ;;
                     last) use_last=true ;;
                     help) show_restore_help; exit 0 ;;
                     *) echo "Error: unknown option --$OPTARG" >&2; exit 1 ;;
@@ -53,8 +55,6 @@ run_restore() {
             ?) show_restore_help >&2; exit 1 ;;
         esac
     done
-    
-    SSH_PORT="${SSH_PORT:-22}"
     
     if [[ -z "$SSH_USER" || -z "$SSH_HOST" ]]; then
         echo "Error: -U and -H are required" >&2
@@ -91,7 +91,7 @@ run_restore() {
     RESTORE_BACKUP="$selected_backup"
     
     hide_cursor
-    trap 'INTERRUPTED=true' INT TERM
+    trap 'handle_interrupt' INT TERM HUP
     
     run_stage_with_log "Восстановление" stage_restore || exit 1
     
@@ -100,25 +100,14 @@ run_restore() {
 
 handle_restore_exit() {
     local exit_code=$?
-    stop_ssh_agent
+    close_ssh
     show_cursor
     log_close $exit_code
 }
 
-run_stage_with_log() {
-    local stage_name="$1"
-    local stage_func="$2"
-    
-    log_write ""
-    log_write "[STAGE] $stage_name"
-    
-    if run_stage "$stage_name" "$stage_func"; then
-        log_write "[STAGE] $stage_name: SUCCESS"
-        return 0
-    else
-        log_write "[STAGE] $stage_name: FAILED"
-        return 1
-    fi
+handle_interrupt() {
+    echo "  Восстановление прервано. Файлы могли измениться частично. Проверьте состояние сервиса и каталога на сервере." >&2
+    exit 130
 }
 
 show_spinner() {

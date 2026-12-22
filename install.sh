@@ -355,7 +355,7 @@ main() {
     create_symlink
     log_done "Installed in $INSTALL_DIR"
     if ! command_exists sshpass; then
-        log_warn "Only SSH key authentication (-i) is available until you install sshpass."
+        log_warn "Use -i or --ssh-agent until you install sshpass."
     fi
     if [[ "$(command -v dnd)" -ef "$INSTALL_DIR/dnd" ]]; then
         log_info "Run dnd --help to see available commands."

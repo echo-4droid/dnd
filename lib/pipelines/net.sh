@@ -6,6 +6,9 @@ REMOTE_ARCHIVE="/tmp/$APP_ARCHIVE"
 SSH_KEY=""
 SSH_OPTIONS=(-o StrictHostKeyChecking=no -o LogLevel=ERROR)
 DND_AGENT_PID=""
+USE_SSH_AGENT=false
+MASTER_DIR=""
+MASTER_PID=""
 
 set_ssh_key() {
     if [[ ! -f "$1" || ! -r "$1" ]]; then
@@ -19,10 +22,19 @@ set_ssh_key() {
 
 check_dependencies() {
     local deps=(ssh "$@")
-    if [[ -n "$SSH_KEY" ]]; then
-        deps+=(ssh-agent ssh-add)
+    if $USE_SSH_AGENT && [[ -n "$SSH_KEY" ]]; then
+        echo "Ошибка: нельзя объединить -i и --ssh-agent." >&2
+        exit 1
+    fi
+    if $USE_SSH_AGENT; then
+        deps+=(setsid ssh-keygen)
     else
-        deps+=(sshpass)
+        if [[ -n "$SSH_KEY" ]]; then
+            deps+=(ssh-agent ssh-add)
+        else
+            deps+=(sshpass)
+        fi
+        [[ "$PIPELINE" == net ]] && deps+=(ping)
     fi
 
     local cmd
@@ -34,9 +46,72 @@ check_dependencies() {
     done
 }
 
+public_identity() {
+    local path="$1"
+    case "$path" in
+        '~/'*|'${HOME}/'*) path="$HOME/${path#*/}" ;;
+    esac
+    [[ "$path" == *.pub && -f "$path" && -r "$path" ]] || return 1
+
+    # С именем файла ssh-keygen читает и закрытые ключи. На stdin подаём одну строку OpenSSH.
+    [[ $(grep -c '[^[:space:]]' "$path") == 1 ]] || return 1
+    ssh-keygen -l -f - < "$path" >/dev/null 2>&1
+}
+
+open_ssh_master() {
+    local target="$SSH_USER@$SSH_HOST" config option value agent=SSH_AUTH_SOCK
+    local -a options=(-o BatchMode=yes -o StrictHostKeyChecking=yes
+        -o PreferredAuthentications=publickey -o ForwardAgent=no -o AddKeysToAgent=no
+        -o IdentityFile=none -o PKCS11Provider=none -o ClearAllForwardings=yes
+        -o ControlPersist=no -o ForkAfterAuthentication=no -o ConnectTimeout=20)
+    [[ -z "$SSH_PORT" ]] || options+=(-p "$SSH_PORT")
+
+    # OpenSSH суммирует IdentityFile. Старый путь к ключу позволит обойти отказ агента.
+    config=$(ssh -G -T "${options[@]}" -- "$target") || return 1
+    while read -r option value; do
+        case "$option" in
+            port) SSH_PORT="$value" ;;
+            identityagent) agent="$value" ;;
+            identityfile)
+                if [[ "$value" != none ]] && ! public_identity "$value"; then
+                    echo "Ошибка: для --ssh-agent укажите в IdentityFile открытый ключ .pub или уберите путь к закрытому ключу." >&2
+                    return 1
+                fi
+                ;;
+        esac
+    done <<< "$config"
+
+    [[ "$agent" != SSH_AUTH_SOCK ]] || agent="${SSH_AUTH_SOCK:-}"
+    if [[ -z "$agent" || "$agent" == none || ( "$agent" == /* && ! -S "$agent" ) ]]; then
+        echo "Ошибка: агент SSH недоступен. Запустите агент и проверьте IdentityAgent в ~/.ssh/config или SSH_AUTH_SOCK." >&2
+        return 1
+    fi
+
+    MASTER_DIR=$(mktemp -d /tmp/dnd-ssh.XXXXXXXX) || return 1
+    local socket="$MASTER_DIR/control"
+    log_write "[SSH] ControlMaster $target:$SSH_PORT"
+    # Сигнал группе dnd не должен оборвать соединение до отката.
+    setsid ssh -nMTN -S "$socket" "${options[@]}" -- "$target" 2>> "$LOG_FILE" &
+    MASTER_PID=$!
+    local deadline=$((SECONDS + 150))
+    while [[ ! -S "$socket" ]]; do
+        if (( SECONDS >= deadline )) || ! kill -0 "$MASTER_PID" 2>/dev/null; then
+            echo "Ошибка: не удалось открыть SSH-соединение. Проверьте доступ к ключу и отпечаток сервера в known_hosts. Подробности в $LOG_FILE" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+
+    # Если master завершился, OpenSSH по умолчанию пробует подключиться заново.
+    SSH_OPTIONS=(-F none -o "ControlPath=$socket" -o ProxyCommand=false -o BatchMode=yes)
+}
+
 init_ssh() {
-    local prompt="Пароль SSH и sudo: "
-    if [[ -n "$SSH_KEY" ]]; then
+    local prompt="Пароль sudo на сервере (Enter, если не нужен): "
+    if $USE_SSH_AGENT; then
+        trap 'exit 130' INT TERM HUP
+        open_ssh_master || return 1
+    elif [[ -n "$SSH_KEY" ]]; then
         local SSH_AUTH_SOCK SSH_AGENT_PID agent_env
         agent_env=$(ssh-agent -s) || return 1
         eval "$agent_env" >/dev/null
@@ -46,14 +121,25 @@ init_ssh() {
         SSH_OPTIONS+=(-i "$SSH_KEY" -o "IdentityAgent=\"$SSH_AUTH_SOCK\""
             -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
             -o BatchMode=yes -o ForwardAgent=no -o ControlPath=none)
-        prompt="Пароль sudo на сервере (Enter, если не нужен): "
+    else
+        prompt="Пароль SSH и sudo: "
     fi
 
+    SSH_PORT="${SSH_PORT:-22}"
+    export -n SUDO_PASSWORD
     IFS= read -rsp "$prompt" SUDO_PASSWORD || return 1
     echo
 }
 
-stop_ssh_agent() {
+close_ssh() {
+    if [[ -n "$MASTER_PID" ]]; then
+        kill "$MASTER_PID" 2>/dev/null || true
+        wait "$MASTER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$MASTER_DIR" ]]; then
+        rm -f "$MASTER_DIR/control"
+        rmdir "$MASTER_DIR"
+    fi
     if [[ -n "$DND_AGENT_PID" ]]; then
         kill "$DND_AGENT_PID" 2>/dev/null || true
     fi
@@ -62,7 +148,7 @@ stop_ssh_agent() {
 run_ssh_client() {
     local client="$1"
     shift
-    if [[ -n "$SSH_KEY" ]]; then
+    if $USE_SSH_AGENT || [[ -n "$SSH_KEY" ]]; then
         "$client" "${SSH_OPTIONS[@]}" "$@"
     else
         sshpass -d 4 "$client" "${SSH_OPTIONS[@]}" "$@" 4<<< "$SUDO_PASSWORD"
@@ -288,10 +374,12 @@ stage_validate_args() {
 }
 
 stage_check_connection() {
-    run_substage "Проверка доступности хоста (ping)"
-    if ! ping -c1 -W2 "$SSH_HOST" &>/dev/null; then
-        echo "SUBSTAGE:ERROR: хост $SSH_HOST недоступен"
-        exit 1
+    if ! $USE_SSH_AGENT; then
+        run_substage "Проверка доступности хоста (ping)"
+        if ! ping -c1 -W2 "$SSH_HOST" &>/dev/null; then
+            echo "SUBSTAGE:ERROR: хост $SSH_HOST недоступен"
+            exit 1
+        fi
     fi
     update_progress 40 100
 
@@ -424,7 +512,7 @@ stage_backup() {
         BACKUP_PATH=".dnd/backups/$SERVICE_NAME/$backup_timestamp"
 
         run_substage "Создание структуры каталогов"
-        run_ssh "mkdir -p ~/'$BACKUP_PATH'"
+        run_ssh "mkdir -p ~/'$BACKUP_PATH'" || return 1
         update_progress 20 100
 
         run_substage "Удаление старых бекапов (хранятся 3 последних)"
@@ -432,13 +520,13 @@ stage_backup() {
         update_progress 30 100
 
         run_substage "Создание архива: $backup_timestamp"
-        run_sudo "tar -czf /tmp/backup.tar.gz -C '$DEPLOY_PATH' ."
-        run_sudo "chown $SSH_USER:$SSH_USER /tmp/backup.tar.gz"
-        run_ssh "mv /tmp/backup.tar.gz ~/'$BACKUP_PATH/backup.tar.gz'"
+        run_sudo "tar -czf /tmp/backup.tar.gz -C '$DEPLOY_PATH' ." || return 1
+        run_sudo "chown $SSH_USER:$SSH_USER /tmp/backup.tar.gz" || return 1
+        run_ssh "mv /tmp/backup.tar.gz ~/'$BACKUP_PATH/backup.tar.gz'" || return 1
         update_progress 70 100
 
         run_substage "Сохранение метаданных"
-        run_ssh "echo '$DEPLOY_PATH' > ~/'$BACKUP_PATH/.backup'"
+        run_ssh "echo '$DEPLOY_PATH' > ~/'$BACKUP_PATH/.backup'" || return 1
         update_progress 100 100
 
         env_save_backup
@@ -504,31 +592,27 @@ stage_verify() {
 }
 
 stage_rollback() {
-    if [[ -z "$BACKUP_PATH" ]]; then
-        env_load
-    fi
-    
-    if [ -z "$BACKUP_PATH" ]; then
-        run_substage "Нет резервной копии для отката"
-        update_progress 100 100
-        return 0
+    run_substage "Проверка резервной копии"
+    if ! run_ssh "tar -tzf \$HOME/'$BACKUP_PATH/backup.tar.gz' >/dev/null"; then
+        echo "SUBSTAGE:ERROR: архив недоступен или повреждён"
+        return 1
     fi
 
     run_substage "Остановка сервиса"
-    run_sudo "systemctl stop '$SERVICE_NAME' || true"
+    run_sudo "systemctl stop '$SERVICE_NAME' || true" || return 1
     update_progress 25 100
 
     run_substage "Удаление текущей версии"
-    run_sudo "rm -rf '$DEPLOY_PATH'"
-    run_sudo "mkdir -p '$DEPLOY_PATH'"
+    run_sudo "rm -rf '$DEPLOY_PATH'" || return 1
+    run_sudo "mkdir -p '$DEPLOY_PATH'" || return 1
     update_progress 50 100
 
     run_substage "Восстановление из архива"
-    run_sudo "tar -xzf \$HOME/'$BACKUP_PATH/backup.tar.gz' -C '$DEPLOY_PATH'"
+    run_sudo "tar -xzf \$HOME/'$BACKUP_PATH/backup.tar.gz' -C '$DEPLOY_PATH'" || return 1
     update_progress 75 100
 
     run_substage "Запуск сервиса"
-    run_sudo "systemctl start '$SERVICE_NAME'"
+    run_sudo "systemctl start '$SERVICE_NAME'" || return 1
     update_progress 100 100
 }
 
@@ -550,31 +634,6 @@ cleanup_local() {
 
 cleanup_server() {
     run_substage "Удаление временных файлов на сервере"
-    run_sudo "rm -f '$REMOTE_ARCHIVE'" || true
-    update_progress 100 100
-}
-
-cleanup_rollback() {
-    if [[ -z "$BACKUP_PATH" ]]; then
-        env_load
-    fi
-    
-    run_substage "Остановка сервиса"
-    run_sudo "systemctl stop '$SERVICE_NAME' || true"
-    update_progress 20 100
-    
-    run_substage "Восстановление из backup"
-    run_sudo "rm -rf '$DEPLOY_PATH'" || true
-    if [[ -n "$BACKUP_PATH" ]]; then
-        run_sudo "mv '$BACKUP_PATH' '$DEPLOY_PATH'" || true
-    fi
-    update_progress 50 100
-    
-    run_substage "Запуск сервиса"
-    run_sudo "systemctl start '$SERVICE_NAME'" || true
-    update_progress 75 100
-    
-    run_substage "Удаление временных файлов"
     run_sudo "rm -f '$REMOTE_ARCHIVE'" || true
     update_progress 100 100
 }
