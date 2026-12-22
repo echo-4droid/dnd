@@ -15,6 +15,7 @@ Options:
   -U USER            SSH user (required)
   -H HOST            SSH host (required)
   -p PORT            SSH port (default: 22)
+  -i PATH            SSH private key (prompts for its passphrase if encrypted)
   -s NAME            Service name (optional, will prompt if not specified)
   --last             Automatically select last backup
   -h, --help         Show this help
@@ -22,7 +23,7 @@ Options:
 Examples:
   dnd restore -U admin -H example.com
   dnd restore -U admin -H example.com -s myapp --last
-  dnd restore -U admin -H example.com -p 2222 -s api
+  dnd restore -U admin -H example.com -p 2222 -i ~/.ssh/id_ed25519 -s api
 EOF
 }
 
@@ -34,11 +35,12 @@ run_restore() {
     
     local use_last=false
     
-    while getopts "U:H:p:s:h-:" opt; do
+    while getopts "U:H:p:i:s:h-:" opt; do
         case "$opt" in
             U) SSH_USER="$OPTARG" ;;
             H) SSH_HOST="$OPTARG" ;;
             p) SSH_PORT="$OPTARG" ;;
+            i) set_ssh_key "$OPTARG" || exit 1 ;;
             s) SERVICE_NAME="$OPTARG" ;;
             h) show_restore_help; exit 0 ;;
             -)
@@ -60,10 +62,10 @@ run_restore() {
         exit 1
     fi
     
-    read -sp "Пароль: " SUDO_PASSWORD
-    echo
-    
+    check_dependencies
     log_init
+    trap 'handle_restore_exit' EXIT
+    init_ssh || exit 1
     
     local selected_service
     if [[ -n "$SERVICE_NAME" ]]; then
@@ -89,20 +91,16 @@ run_restore() {
     RESTORE_BACKUP="$selected_backup"
     
     hide_cursor
-    trap 'handle_restore_exit' EXIT
     trap 'INTERRUPTED=true' INT TERM
     
     run_stage_with_log "Восстановление" stage_restore || exit 1
     
     printf "\r\n"
-    
-    show_cursor
-    trap - INT TERM EXIT
-    log_close 0
 }
 
 handle_restore_exit() {
     local exit_code=$?
+    stop_ssh_agent
     show_cursor
     log_close $exit_code
 }
@@ -133,25 +131,40 @@ show_spinner() {
     done
 }
 
-select_service() {
-    local spinner_pid
-    
-    show_spinner "Получение списка сервисов..." &
-    spinner_pid=$!
-    
-    local services
-    services=$(run_ssh_output "ls -1 ~/.dnd/backups/")
-    
-    kill $spinner_pid 2>/dev/null
-    wait $spinner_pid 2>/dev/null
-    
-    if [[ -z "$services" ]]; then
-        printf "\r${RED}✗${NC} Получение списка сервисов...     \n" >&2
-        echo "  Сервисы не найдены в ~/.dnd/backups/" >&2
+read_backup_entries() {
+    local message="$1"
+    local command="$2"
+    local empty_message="$3"
+
+    show_spinner "$message" &
+    local spinner_pid=$!
+
+    local entries
+    entries=$(run_ssh_output "$command")
+    local status=$?
+
+    kill "$spinner_pid" 2>/dev/null
+    wait "$spinner_pid" 2>/dev/null
+
+    if [[ $status -ne 0 || -z "$entries" ]]; then
+        printf "\r${RED}✗${NC} %s     \n" "$message" >&2
+        # При ошибке подключения ssh возвращает 255, при неверном пароле sshpass возвращает 5.
+        if [[ $status -eq 255 || $status -eq 5 ]]; then
+            echo "  Не удалось подключиться по SSH к $SSH_USER@$SSH_HOST. Подробности в $LOG_FILE" >&2
+        else
+            echo "  $empty_message" >&2
+        fi
         return 1
     fi
-    
-    printf "\r${GREEN}✓${NC} Получение списка сервисов...     \n" >&2
+
+    printf "\r${GREEN}✓${NC} %s     \n" "$message" >&2
+    printf '%s\n' "$entries"
+}
+
+select_service() {
+    local services
+    services=$(read_backup_entries "Получение списка сервисов..." \
+        "ls -1 ~/.dnd/backups/" "Сервисы не найдены в ~/.dnd/backups/") || return 1
     
     echo "" >&2
     echo "Доступные сервисы:" >&2
@@ -184,24 +197,9 @@ select_service() {
 
 select_backup() {
     local service="$1"
-    local spinner_pid
-    
-    show_spinner "Получение списка бекапов..." &
-    spinner_pid=$!
-    
     local backups
-    backups=$(run_ssh_output "ls -1r ~/.dnd/backups/'$service'/ 2>/dev/null")
-    
-    kill $spinner_pid 2>/dev/null
-    wait $spinner_pid 2>/dev/null
-    
-    if [[ -z "$backups" ]]; then
-        printf "\r${RED}✗${NC} Получение списка бекапов...     \n" >&2
-        echo "  Бекапы не найдены для сервиса '$service'" >&2
-        return 1
-    fi
-    
-    printf "\r${GREEN}✓${NC} Получение списка бекапов...     \n" >&2
+    backups=$(read_backup_entries "Получение списка бекапов..." \
+        "ls -1r ~/.dnd/backups/'$service'/ 2>/dev/null" "Бекапы не найдены для сервиса '$service'") || return 1
     
     echo "" >&2
     echo "Доступные бекапы для '$service':" >&2
@@ -234,28 +232,9 @@ select_backup() {
 
 get_last_backup() {
     local service="$1"
-    local spinner_pid
-    
-    show_spinner "Поиск последнего бекапа..." &
-    spinner_pid=$!
-    
-    local backup
-    backup=$(run_ssh_output "ls -1t ~/.dnd/backups/'$service'/ 2>/dev/null | head -1")
-    
-    kill $spinner_pid 2>/dev/null
-    wait $spinner_pid 2>/dev/null
-    
-    if [[ -z "$backup" ]]; then
-        printf "\r${RED}✗${NC} Поиск последнего бекапа...     \n" >&2
-        echo "  Бекапы не найдены для сервиса '$service'" >&2
-        return 1
-    fi
-    
-    printf "\r${GREEN}✓${NC} Поиск последнего бекапа...     \n" >&2
-    echo "  Найден: $backup" >&2
-    
-    SELECTED_RESULT="$backup"
-    return 0
+    SELECTED_RESULT=$(read_backup_entries "Поиск последнего бекапа..." \
+        "ls -1t ~/.dnd/backups/'$service'/ 2>/dev/null | head -1" "Бекапы не найдены для сервиса '$service'") || return 1
+    echo "  Найден: $SELECTED_RESULT" >&2
 }
 
 stage_restore() {

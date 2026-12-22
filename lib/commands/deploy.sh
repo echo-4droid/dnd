@@ -18,6 +18,7 @@ Pipeline options:
   -U USER            SSH user (required)
   -H HOST            SSH host (required)
   -p PORT            SSH port (default: 22)
+  -i PATH            SSH private key (prompts for its passphrase if encrypted)
   -D PATH            Local project path (default: current directory)
   -d PATH            Remote deploy path (required)
   -s NAME            Systemd service name (required)
@@ -30,7 +31,7 @@ Other options:
   -v, --version      Show version
 
 Examples:
-  dnd deploy --net -U admin -H example.com -p 22 \\
+  dnd deploy --net -U admin -H example.com -p 22 -i ~/.ssh/id_ed25519 \\
       -D MyApp -d /opt/myapp -s myapp -e production -r EU
 
   dnd deploy --net -U admin -H example.com \\
@@ -70,11 +71,12 @@ run_deploy() {
         shift
     done
     
-    while getopts "U:H:p:D:d:s:e:r:b:hv" opt; do
+    while getopts "U:H:p:i:D:d:s:e:r:b:hv" opt; do
         case "$opt" in
             U) SSH_USER="$OPTARG" ;;
             H) SSH_HOST="$OPTARG" ;;
             p) SSH_PORT="$OPTARG" ;;
+            i) set_ssh_key "$OPTARG" || exit 1 ;;
             D) PROJECT_PATH="$OPTARG" ;;
             d) DEPLOY_PATH="$OPTARG" ;;
             s) SERVICE_NAME="$OPTARG" ;;
@@ -96,30 +98,27 @@ run_deploy() {
         exit 1
     fi
     
-    check_deploy_dependencies
-    
-    read -sp "Password for sudo on remote server: " SUDO_PASSWORD
-    echo
-    
-    PIPELINE="$pipeline"
-    log_init
-    env_init
-    
-    hide_cursor
-    trap 'handle_interrupt' INT TERM
-    trap 'handle_exit' EXIT
-    
+    check_dependencies dotnet script tar pv ping
+
     local rollback_needed=false
     CLEANUP_SERVER=false
     BACKUP_PATH=""
     WORKTREE_DIR=""
+    
+    PIPELINE="$pipeline"
+    log_init
+    env_init
+    trap 'handle_exit' EXIT
+    init_ssh || exit 1
+    
+    hide_cursor
+    trap 'handle_interrupt' INT TERM
     
     run_stage_with_log "Валидация аргументов" stage_validate_args || exit 1
     run_stage_with_log "Проверка подключения к серверу" stage_check_connection || exit 1
     
     run_stage_with_log "Подготовка worktree" create_worktree || {
         echo "  Не удалось создать worktree, выход." >&2
-        log_close 1
         exit 1
     }
     
@@ -152,21 +151,15 @@ run_deploy() {
         echo "  Обнаружена ошибка, запускается откат..."
         run_stage_with_log "Откат" stage_rollback || {
             echo "  Критическая ошибка при откате! Требуется ручное вмешательство." >&2
-            log_close 1
             exit 1
         }
         echo "  Откат выполнен. Деплой не удался."
-        log_close 1
         exit 1
     fi
     
     run_stage_with_log "Очистка worktree" remove_worktree
     
     printf "\r\n"
-    
-    show_cursor
-    trap - INT TERM EXIT
-    log_close 0
 }
 
 handle_interrupt() {
@@ -180,12 +173,12 @@ handle_interrupt() {
     fi
     
     run_cleanup_stage "local"
-    log_close 130
     exit 130
 }
 
 handle_exit() {
     local exit_code=$?
+    stop_ssh_agent
     show_cursor
     if [[ $exit_code -ne 0 && $exit_code -ne 130 ]]; then
         env_load
@@ -242,14 +235,4 @@ run_stage_with_log() {
         log_write "[STAGE] $stage_name: FAILED"
         return 1
     fi
-}
-
-check_deploy_dependencies() {
-    local deps=("dotnet" "ssh" "sshpass" "script" "tar" "pv" "ping")
-    for cmd in "${deps[@]}"; do
-        if ! command -v "$cmd" &>/dev/null; then
-            echo "Ошибка: не найден '$cmd'. Установите его и повторите попытку." >&2
-            exit 1
-        fi
-    done
 }

@@ -1,33 +1,94 @@
 #!/usr/bin/env bash
 # .NET deployment stages
 
+SSH_KEY=""
+SSH_OPTIONS=(-o StrictHostKeyChecking=no -o LogLevel=ERROR)
+DND_AGENT_PID=""
+
+set_ssh_key() {
+    if [[ ! -f "$1" || ! -r "$1" ]]; then
+        echo "Ошибка: не удалось прочитать закрытый ключ SSH '$1'." >&2
+        return 1
+    fi
+
+    SSH_KEY="$1"
+    [[ "$SSH_KEY" == /* ]] || SSH_KEY="$PWD/$SSH_KEY"
+}
+
+check_dependencies() {
+    local deps=(ssh "$@")
+    if [[ -n "$SSH_KEY" ]]; then
+        deps+=(ssh-agent ssh-add)
+    else
+        deps+=(sshpass)
+    fi
+
+    local cmd
+    for cmd in "${deps[@]}"; do
+        if ! command -v "$cmd" &>/dev/null; then
+            echo "Ошибка: не найден '$cmd'. Установите его и повторите попытку." >&2
+            exit 1
+        fi
+    done
+}
+
+init_ssh() {
+    local prompt="Пароль SSH и sudo: "
+    if [[ -n "$SSH_KEY" ]]; then
+        local SSH_AUTH_SOCK SSH_AGENT_PID agent_env
+        agent_env=$(ssh-agent -s) || return 1
+        eval "$agent_env" >/dev/null
+        DND_AGENT_PID="$SSH_AGENT_PID"
+        ssh-add -q "$SSH_KEY" || return 1
+
+        SSH_OPTIONS+=(-i "$SSH_KEY" -o "IdentityAgent=\"$SSH_AUTH_SOCK\""
+            -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
+            -o BatchMode=yes -o ForwardAgent=no -o ControlPath=none)
+        prompt="Пароль sudo на сервере (Enter, если не нужен): "
+    fi
+
+    IFS= read -rsp "$prompt" SUDO_PASSWORD || return 1
+    echo
+}
+
+stop_ssh_agent() {
+    if [[ -n "$DND_AGENT_PID" ]]; then
+        kill "$DND_AGENT_PID" 2>/dev/null || true
+    fi
+}
+
+run_ssh_client() {
+    local client="$1"
+    shift
+    if [[ -n "$SSH_KEY" ]]; then
+        "$client" "${SSH_OPTIONS[@]}" "$@"
+    else
+        sshpass -d 4 "$client" "${SSH_OPTIONS[@]}" "$@" 4<<< "$SUDO_PASSWORD"
+    fi
+}
+
 run_ssh() {
-    local actual_cmd="$1"
-    local log_cmd="${2:-$actual_cmd}"
-    log_write "[SSH] ssh -p $SSH_PORT $SSH_USER@$SSH_HOST $log_cmd"
-    sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$actual_cmd" >> "$LOG_FILE" 2>&1
+    run_ssh_output "$1" >> "$LOG_FILE"
 }
 
 run_scp() {
     log_write "[SCP] scp -P $SSH_PORT $*"
-    sshpass -p "$SUDO_PASSWORD" scp -o StrictHostKeyChecking=no -o LogLevel=ERROR -P "$SSH_PORT" "$@" >> "$LOG_FILE" 2>&1
+    run_ssh_client scp -P "$SSH_PORT" "$@" >> "$LOG_FILE" 2>&1
 }
 
 run_sudo() {
     log_write "[SUDO] $1"
-    run_ssh "echo '$SUDO_PASSWORD' | sudo -S $1" "sudo -S $1"
+    run_ssh "sudo -S $1" <<< "$SUDO_PASSWORD"
 }
 
 run_ssh_output() {
-    local actual_cmd="$1"
-    local log_cmd="${2:-$actual_cmd}"
-    log_write "[SSH] ssh -p $SSH_PORT $SSH_USER@$SSH_HOST $log_cmd"
-    sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$actual_cmd" 2>> "$LOG_FILE"
+    log_write "[SSH] ssh -p $SSH_PORT $SSH_USER@$SSH_HOST $1"
+    run_ssh_client ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$1" 2>> "$LOG_FILE"
 }
 
 run_sudo_output() {
     log_write "[SUDO] $1"
-    run_ssh_output "echo '$SUDO_PASSWORD' | sudo -S $1" "sudo -S $1" | tail -n 1
+    run_ssh_output "sudo -S $1" <<< "$SUDO_PASSWORD" | tail -n 1
 }
 
 run_cmd() {
@@ -184,8 +245,7 @@ run_upload_progress() {
     mkfifo "$pipe"
     
     (pv -n -s "$file_size" "$source_file" 2>"$pipe" | \
-     sshpass -p "$SUDO_PASSWORD" ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -p "$SSH_PORT" \
-       "$SSH_USER@$SSH_HOST" "cat > '$target'" 2>>"$LOG_FILE") &
+     run_ssh_output "cat > '$target'") &
     local transfer_pid=$!
     
     while IFS= read -r pct; do
