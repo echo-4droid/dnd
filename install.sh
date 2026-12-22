@@ -5,11 +5,8 @@
 # =============================================================================
 # Installation: curl -fsSL https://raw.githubusercontent.com/echo-4droid/dnd/master/install.sh | bash
 #
-# What it does:
-#   1. Downloads dnd and lib/ to ~/.dnd/
-#   2. Installs system dependencies: curl, ssh, sshpass, pv, script
-#   3. Checks for required tools: git, dotnet, ping
-#   4. Creates symlink: /usr/local/bin/dnd -> ~/.dnd/dnd
+# From a checkout: bash install.sh --local
+# Both methods update program files without removing logs or worktrees.
 #
 # Supports: Ubuntu, Debian, CentOS, RHEL, Fedora, WSL
 # =============================================================================
@@ -21,7 +18,7 @@ REPO_OWNER="echo-4droid"
 REPO_NAME="dnd"
 REPO_BRANCH="master"
 INSTALL_DIR="$HOME/.dnd"
-GITHUB_RAW="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}"
+ARCHIVE_URL="https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/tar.gz/refs/heads/${REPO_BRANCH}"
 
 # Colors
 NC='\033[0m'
@@ -121,74 +118,79 @@ install_packages() {
 }
 
 # =============================================================================
-# Download Functions
+# Installation
 # =============================================================================
 
-download_file() {
-    local remote_path="$1"
-    local local_path="$2"
-    local url="${GITHUB_RAW}/${remote_path}"
-    
-    log_info "Downloading: $remote_path"
-    
-    if curl -fsSL "$url" -o "$local_path" 2>/dev/null; then
-        return 0
-    else
-        log_fail "Failed to download: $remote_path"
-        return 1
-    fi
-}
-
-download_dnd() {
-    log_info "Downloading dnd files to $INSTALL_DIR..."
-    
-    if [ -d "$INSTALL_DIR" ]; then
-        log_info "Removing existing installation..."
-        rm -rf "$INSTALL_DIR"
-    fi
-    
+install_dnd() (
+    local source_dir="$1"
+    local stage file
     mkdir -p "$INSTALL_DIR"
-    mkdir -p "$INSTALL_DIR/lib/commands"
-    mkdir -p "$INSTALL_DIR/lib/pipelines"
-    
+    stage=$(mktemp -d "$INSTALL_DIR/.install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+
+    if [[ -z "$source_dir" ]]; then
+        log_info "Downloading $REPO_NAME from $REPO_BRANCH..."
+        source_dir="$stage/source"
+        mkdir "$source_dir"
+        curl -fsSL "$ARCHIVE_URL" -o "$stage/dnd.tar.gz"
+        tar -xzf "$stage/dnd.tar.gz" --strip-components=1 -C "$source_dir"
+    fi
+
     local files=(
-        "dnd"
-        "lib/commands/deploy.sh"
-        "lib/commands/restore.sh"
-        "lib/commands/logs.sh"
-        "lib/pipelines/net.sh"
         "lib/env.sh"
         "lib/git.sh"
         "lib/log.sh"
         "lib/ui.sh"
+        "lib/pipelines/net.sh"
+        "lib/commands/deploy.sh"
+        "lib/commands/restore.sh"
+        "lib/commands/logs.sh"
         "AGENTS.md"
+        "dnd"
     )
-    
-    local failed=()
-    
+
     for file in "${files[@]}"; do
-        local local_path="$INSTALL_DIR/$file"
-        local local_dir
-        local_dir=$(dirname "$local_path")
-        
-        mkdir -p "$local_dir"
-        
-        if download_file "$file" "$local_path"; then
-            :
-        else
-            failed+=("$file")
+        install -Dm644 "$source_dir/$file" "$stage/new/$file"
+        if [[ "$file" != AGENTS.md ]]; then
+            bash -n "$stage/new/$file"
         fi
     done
-    
-    if [ ${#failed[@]} -gt 0 ]; then
-        log_fail "Failed to download files: ${failed[*]}"
-        return 1
-    fi
-    
-    chmod +x "$INSTALL_DIR/dnd"
-    
-    log_done "All files downloaded successfully"
-    return 0
+    chmod 755 "$stage/new/dnd"
+    "$stage/new/dnd" deploy --help >/dev/null
+    "$stage/new/dnd" restore --help >/dev/null
+    "$stage/new/dnd" logs --help >/dev/null
+
+    mkdir -p "$INSTALL_DIR/lib/commands" "$INSTALL_DIR/lib/pipelines"
+    mkdir -p "$stage/old/lib/commands" "$stage/old/lib/pipelines"
+    for file in "${files[@]}"; do
+        if [[ -e "$INSTALL_DIR/$file" || -L "$INSTALL_DIR/$file" ]]; then
+            cp -pP "$INSTALL_DIR/$file" "$stage/old/$file"
+        fi
+    done
+
+    # Пока идёт замена, при ошибке возвращаем только уже обновлённые файлы.
+    trap 'rollback_install "$stage" "${files[@]}"' EXIT
+    trap 'exit 130' INT TERM HUP
+    for file in "${files[@]}"; do
+        mv -fT "$stage/new/$file" "$INSTALL_DIR/$file"
+    done
+    "$INSTALL_DIR/dnd" --version
+    trap 'rm -rf -- "$stage"' EXIT
+)
+
+rollback_install() {
+    local stage="$1" file
+    shift
+    log_fail "Installation failed. Restoring previous files..."
+    for file in "$@"; do
+        [[ -e "$stage/new/$file" ]] && continue
+        if [[ -e "$stage/old/$file" || -L "$stage/old/$file" ]]; then
+            mv -fT "$stage/old/$file" "$INSTALL_DIR/$file"
+        else
+            rm -f -- "$INSTALL_DIR/$file"
+        fi
+    done
+    rm -rf -- "$stage"
 }
 
 # =============================================================================
@@ -206,7 +208,7 @@ install_curl() {
 
 install_ssh() {
     log_info "Checking SSH client..."
-    if command_exists ssh; then
+    if command_exists ssh && command_exists ssh-agent && command_exists ssh-add; then
         log_done "SSH client already installed ($(ssh -V 2>&1 | cut -d' ' -f1-2))"
     else
         if [ "$PKG_MANAGER" = "apt" ]; then
@@ -307,89 +309,60 @@ check_dotnet() {
 }
 
 create_symlink() {
-    log_info "Creating global dnd command..."
-    
-    if sudo ln -sf "$INSTALL_DIR/dnd" /usr/local/bin/dnd 2>/dev/null; then
-        log_done "Created symlink: /usr/local/bin/dnd -> $INSTALL_DIR/dnd"
-    else
-        log_warn "Could not create symlink. You may need to add dnd to PATH manually."
-        log_info "Add to ~/.bashrc: export PATH=\"\$PATH:$INSTALL_DIR\""
+    local link=/usr/local/bin/dnd
+    if [[ ! -e "$link" && ! -L "$link" ]]; then
+        sudo ln -sT "$INSTALL_DIR/dnd" "$link" || log_warn "Could not create $link."
     fi
 }
 
-print_summary() {
-    echo ""
-    echo "=============================================="
-    echo "           Installation Complete!            "
-    echo "=============================================="
-    echo ""
-    log_done "dnd installed to $INSTALL_DIR"
-    echo ""
-    echo "Next steps:"
-    echo "  1. Run 'source ~/.bashrc' or open new terminal"
-    echo "  2. Run 'dnd --help' to see usage instructions"
-    echo "  3. Run 'dnd --version' to verify installation"
-    echo ""
-    echo "Example usage:"
-    echo "  dnd deploy --net -U user -H example.com -p 22 \\"
-    echo "    -D path/to/project \\"
-    echo "    -d /var/www/myapp \\"
-    echo "    -s myapp.service"
-    echo ""
-    echo "Restore from backup:"
-    echo "  dnd restore -U user -H example.com -s myapp --last"
-    echo ""
-    echo "Manage logs:"
-    echo "  dnd logs --list"
-    echo "  dnd logs --clear"
-    echo ""
-    echo "=============================================="
-}
-
-# =============================================================================
-# Main
-# =============================================================================
-
 main() {
-    echo ""
-    echo "=============================================="
-    echo "     dnd Installation Script                 "
-    echo "=============================================="
-    echo ""
+    local source_dir=""
+    if [[ $# -eq 1 && "$1" == --local && -n "${BASH_SOURCE[0]:-}" ]]; then
+        source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    elif [[ $# -ne 0 ]]; then
+        echo "Usage: bash install.sh [--local]" >&2
+        exit 1
+    fi
 
-    detect_package_manager
-
-    echo ""
-    log_info "Step 1: Downloading dnd..."
-    echo ""
-    
-    install_curl
-    download_dnd || exit 1
-
-    echo ""
-    log_info "Step 2: Installing system dependencies..."
-    echo ""
-
-    install_ssh
-    install_sshpass
-    install_pv
-    install_script
-
-    echo ""
-    log_info "Step 3: Checking required dependencies..."
-    echo ""
+    if (( BASH_VERSINFO[0] < 4 )); then
+        log_fail "dnd requires Bash 4 or newer."
+        exit 1
+    fi
 
     check_git
     check_dotnet
     check_ping
+    detect_package_manager
 
-    echo ""
-    log_info "Step 4: Creating symlink..."
-    echo ""
+    if [[ -z "$source_dir" ]]; then
+        install_curl
+    fi
+    install_ssh
+    install_sshpass
+    install_pv
+    install_script
+    install_packages tar gzip
 
+    local cmd
+    for cmd in ssh ssh-agent ssh-add pv script tar gzip; do
+        if ! command_exists "$cmd"; then
+            log_fail "Missing command: $cmd"
+            exit 1
+        fi
+    done
+
+    install_dnd "$source_dir"
     create_symlink
-
-    print_summary
+    log_done "Installed in $INSTALL_DIR"
+    if ! command_exists sshpass; then
+        log_warn "Only SSH key authentication (-i) is available until you install sshpass."
+    fi
+    if [[ "$(command -v dnd)" -ef "$INSTALL_DIR/dnd" ]]; then
+        log_info "Run dnd --help to see available commands."
+    else
+        log_warn "To use this installation, add the following line to your shell profile:"
+        echo '  export PATH="$HOME/.dnd:$PATH"'
+    fi
 }
 
 main "$@"
