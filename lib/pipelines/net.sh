@@ -2,7 +2,7 @@
 # .NET deployment stages
 
 APP_ARCHIVE="app.tar.gz"
-REMOTE_ARCHIVE="/tmp/$APP_ARCHIVE"
+REMOTE_DIR=""
 SSH_KEY=""
 SSH_OPTIONS=(-o StrictHostKeyChecking=no -o LogLevel=ERROR)
 DND_AGENT_PID=""
@@ -310,7 +310,7 @@ run_archive_progress() (
     update_progress 100 100
 )
 
-run_upload_progress() {
+run_upload_progress() (
     local source_file="$1"
     local target="$2"
     local current_pct=0
@@ -325,8 +325,11 @@ run_upload_progress() {
     
     log_write "[SCP] pv -> ssh -p $SSH_PORT $source_file -> $target"
     
-    local pipe=$(mktemp -u)
-    mkfifo "$pipe"
+    local pipe_dir
+    pipe_dir=$(mktemp -d) || return 1
+    local pipe="$pipe_dir/progress"
+    trap 'rm -f "$pipe"; rmdir "$pipe_dir"' EXIT
+    mkfifo "$pipe" || return 1
     
     (pv -n -s "$file_size" "$source_file" 2>"$pipe" | \
      run_ssh_output "cat > '$target'") &
@@ -339,12 +342,8 @@ run_upload_progress() {
         fi
     done < "$pipe"
     
-    wait $transfer_pid
-    local exit_code=$?
-    
-    rm -f "$pipe"
-    return $exit_code
-}
+    wait "$transfer_pid"
+)
 
 stage_validate_args() {
     run_substage "Проверка наличия обязательных параметров"
@@ -474,6 +473,28 @@ stage_archive() {
     fi
 }
 
+# Путь остаётся в основном процессе, даже если подэтап загрузки прервали.
+prepare_remote_dir() {
+    local reply dir interrupted=false
+    trap 'interrupted=true' INT TERM HUP
+    if reply=$(trap '' INT TERM HUP; run_ssh_output "mktemp -d /tmp/dnd-deploy.XXXXXXXXXX" </dev/null); then
+        # При входе оболочка может напечатать приветствие перед результатом mktemp.
+        dir=${reply##*$'\n'}
+        if [[ $dir =~ ^/tmp/dnd-deploy\.[a-zA-Z0-9]{10}$ ]]; then
+            REMOTE_DIR="$dir"
+        fi
+    fi
+    trap 'handle_interrupt' INT TERM HUP
+    if $interrupted; then handle_interrupt; fi
+
+    if [[ -z "$REMOTE_DIR" ]]; then
+        log_write "[ERROR] Не удалось создать временный каталог на сервере."
+        echo "Ошибка: не удалось создать временный каталог на сервере. Подробности в $LOG_FILE" >&2
+        return 1
+    fi
+    log_write "[SSH] Временный каталог: $REMOTE_DIR"
+}
+
 stage_upload() {
     if [[ -z "$WORKTREE_DIR" ]]; then
         env_load
@@ -491,7 +512,7 @@ stage_upload() {
             run_substage "Копирование архива на сервер"
         fi
         
-        if run_upload_progress "$WORKTREE_DIR/$APP_ARCHIVE" "$REMOTE_ARCHIVE"; then
+        if run_upload_progress "$WORKTREE_DIR/$APP_ARCHIVE" "$REMOTE_DIR/$APP_ARCHIVE"; then
             return 0
         fi
         
@@ -520,9 +541,8 @@ stage_backup() {
         update_progress 30 100
 
         run_substage "Создание архива: $backup_timestamp"
-        run_sudo "tar -czf /tmp/backup.tar.gz -C '$DEPLOY_PATH' ." || return 1
-        run_sudo "chown $SSH_USER:$SSH_USER /tmp/backup.tar.gz" || return 1
-        run_ssh "mv /tmp/backup.tar.gz ~/'$BACKUP_PATH/backup.tar.gz'" || return 1
+        run_sudo "tar -czf - -C '$DEPLOY_PATH' . > '$REMOTE_DIR/backup.tar.gz'" || return 1
+        run_ssh "mv '$REMOTE_DIR/backup.tar.gz' ~/'$BACKUP_PATH/backup.tar.gz'" || return 1
         update_progress 70 100
 
         run_substage "Сохранение метаданных"
@@ -552,7 +572,7 @@ stage_deploy() {
     update_progress 50 100
 
     run_substage "Распаковка новой версии"
-    if ! run_sudo "tar -xzf '$REMOTE_ARCHIVE' -C '$DEPLOY_PATH'"; then
+    if ! run_sudo "tar -xzf '$REMOTE_DIR/$APP_ARCHIVE' -C '$DEPLOY_PATH'"; then
         echo "SUBSTAGE:ERROR: не удалось распаковать $APP_ARCHIVE"
         exit 1
     fi
@@ -633,7 +653,10 @@ cleanup_local() {
 }
 
 cleanup_server() {
-    run_substage "Удаление временных файлов на сервере"
-    run_sudo "rm -f '$REMOTE_ARCHIVE'" || true
-    update_progress 100 100
+    [[ -n "$REMOTE_DIR" ]] || return 0
+    if ! run_ssh "rm -rf -- '$REMOTE_DIR'" </dev/null; then
+        local warning="Не удалось удалить временный каталог $REMOTE_DIR на сервере."
+        log_write "[WARN] $warning"
+        echo "Предупреждение: $warning" >&2
+    fi
 }

@@ -115,7 +115,6 @@ run_deploy() {
     check_dependencies dotnet script tar gzip pv
 
     local deploy_failed=false deploy_started=false
-    CLEANUP_SERVER=false
     BACKUP_PATH=""
     WORKTREE_DIR=""
     
@@ -140,7 +139,7 @@ run_deploy() {
         run_stage_with_log "Архивация" stage_archive || deploy_failed=true
     fi
     if ! $deploy_failed; then
-        CLEANUP_SERVER=true
+        prepare_remote_dir || exit 1
         run_stage_with_log "Загрузка на сервер" stage_upload || deploy_failed=true
     fi
     if ! $deploy_failed && $backup_enabled; then
@@ -197,13 +196,14 @@ handle_interrupt() {
             echo "  Деплой прерван без резервной копии. Проверьте сервис и файлы на сервере." >&2
         fi
     fi
-    if $CLEANUP_SERVER; then run_stage "Очистка сервера" cleanup_server || true; fi
     run_stage "Очистка" cleanup_local || true
     exit 130
 }
 
 handle_exit() {
     local exit_code=$?
+    trap '' INT TERM HUP
+    cleanup_server
     close_ssh
     show_cursor
     if [[ $exit_code -ne 0 && $exit_code -ne 130 ]]; then

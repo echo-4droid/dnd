@@ -100,6 +100,11 @@ set -eu
 cd "$(dirname "$0")/server"
 cmd=$SSH_ORIGINAL_COMMAND
 echo "$cmd" >> ../commands
+dir=
+if [[ -f current ]]; then
+    read -r dir <current
+    [[ $dir =~ ^dnd-deploy\.[a-zA-Z0-9]{10}$ && -d $dir && ! -L $dir ]]
+fi
 if [[ $cmd == "sudo -S "* ]]; then
     read -r password
     [[ $password == synthetic-sudo ]]
@@ -108,13 +113,40 @@ fi
 case "$cmd" in
     "echo OK") echo OK ;;
     "command -v tar"*) command -v tar && command -v gzip ;;
-    "cat > '/tmp/app.tar.gz'") cat >app.tar.gz ;;
-    "rm -f '/tmp/app.tar.gz'") rm -f app.tar.gz ;;
+    "mktemp -d /tmp/dnd-deploy.XXXXXXXXXX")
+        [[ ! -e current && $cmd == "$SSH_ORIGINAL_COMMAND" ]]
+        dir=$(mktemp -d dnd-deploy.XXXXXXXXXX)
+        echo "$dir" >current
+        echo "Login banner"
+        echo "/tmp/$dir"
+        ;;
+    "cat > '/tmp/$dir/app.tar.gz'")
+        [[ -n $dir && $cmd == "$SSH_ORIGINAL_COMMAND" ]]
+        if [[ -f interrupt-upload ]]; then
+            rm interrupt-upload
+            kill -TERM -- "-$(cat ../dnd.pid)"
+            exit 1
+        fi
+        cat >"$dir/app.tar.gz"
+        [[ ! -f fail-upload ]]
+        ;;
+    "rm -rf -- '/tmp/$dir'")
+        [[ -n $dir && $cmd == "$SSH_ORIGINAL_COMMAND" ]]
+        rm -f -- "$dir/app.tar.gz" "$dir/backup.tar.gz"
+        rmdir -- "$dir"
+        rm current
+        ;;
     "tar -tzf "*"backup.tar.gz'"*) tar -tzf backup.tar.gz >/dev/null ;;
     "[ -d '/opt/test' ]") [[ -d deploy ]] ;;
-    "mkdir -p ~/"*|"ls -1r "*"tail -n +4"*|"chown "*|"echo '/opt/test'"* ) : ;;
-    "tar -czf /tmp/backup.tar.gz"*) tar -czf backup.tar.gz -C deploy . ;;
-    "mv /tmp/backup.tar.gz "*) [[ -s backup.tar.gz ]] ;;
+    "mkdir -p ~/"*|"ls -1r "*"tail -n +4"*|"echo '/opt/test'"* ) : ;;
+    "tar -czf - -C '/opt/test' . > '/tmp/$dir/backup.tar.gz'")
+        [[ -n $dir && $SSH_ORIGINAL_COMMAND == "sudo -S "* ]]
+        tar -czf "$dir/backup.tar.gz" -C deploy .
+        ;;
+    "mv '/tmp/$dir/backup.tar.gz' ~/"*)
+        [[ -n $dir && -s $dir/backup.tar.gz ]]
+        mv "$dir/backup.tar.gz" backup.tar.gz
+        ;;
     "systemctl stop 'test'"*) echo inactive >service ;;
     "mkdir -p '/opt/test'") mkdir -p deploy ;;
     "find '/opt/test'"*|"rm -rf '/opt/test'")
@@ -135,7 +167,10 @@ case "$cmd" in
             sleep 0.3
         fi
         ;;
-    "tar -xzf '/tmp/app.tar.gz'"*) tar -xzf app.tar.gz -C deploy ;;
+    "tar -xzf '/tmp/$dir/app.tar.gz' -C '/opt/test'")
+        [[ -n $dir ]]
+        tar -xzf "$dir/app.tar.gz" -C deploy
+        ;;
     "tar -xzf "*"backup.tar.gz'"*) tar -xzf backup.tar.gz -C deploy ;;
     "systemctl start 'test'") echo active >service ;;
     "systemctl is-active 'test'")
@@ -164,6 +199,9 @@ echo old >server/deploy/version
 check_master() {
     [[ $(grep -c 'Accepted publickey' server.log) == "$1" ]]
     [[ -S "$box/agent" && ! -e $(dirname "$(tail -n1 sockets)") ]]
+    [[ ! -e server/current && -z $(find server -maxdepth 1 -name 'dnd-deploy.*' -print -quit) ]]
+    [[ -z $(find "$box" -type p -print -quit) ]]
+    if grep -Eq '/tmp/(app|backup)\.tar\.gz' commands; then exit 1; fi
     if grep -Rq synthetic-sudo .dnd/logs/; then exit 1; fi
 }
 
@@ -239,6 +277,12 @@ echo 'OK disconnected master fails without reconnecting'
 touch server/lose-connection
 if "${deploy[@]}" <<<synthetic-sudo >output 2>&1; then exit 27; fi
 grep -F 'Критическая ошибка при откате' output >/dev/null
+grep -F 'Не удалось удалить временный каталог /tmp/dnd-deploy.' output >/dev/null
+# Без связи каталог не удалить. Сохраняем его отдельно до завершения теста.
+read -r orphan <server/current
+[[ $orphan =~ ^dnd-deploy\.[a-zA-Z0-9]{10}$ && -s server/$orphan/app.tar.gz ]]
+mv "server/$orphan" server/orphan
+rm server/current
 check_master 6
 echo 'OK failed rollback reported on connection loss'
 
@@ -257,7 +301,7 @@ for signal in INT TERM HUP; do
     echo "$signal" >server/interrupt-rollback
     interrupt_stage "$signal" "${deploy[@]}"
     [[ $(cat server/deploy/version) == old && $(cat server/service) == active ]]
-    [[ ! -e server/interrupt-rollback && ! -e server/app.tar.gz ]]
+    [[ ! -e server/interrupt-rollback && ! -e server/current ]]
     [[ -z $(find .dnd/worktrees -mindepth 1 -print -quit) ]]
     interrupt_stage "$signal" "${restore[@]}"
     grep -F 'Восстановление прервано' output >/dev/null
@@ -273,3 +317,20 @@ grep -F 'архив недоступен или повреждён' output >/dev
 [[ $(cat server/deploy/version) == partial && $(cat server/service) == inactive ]]
 check_master 13
 echo 'OK invalid archive prevents destructive rollback'
+
+touch server/fail-upload
+if "${deploy[@]}" --no-backup <<<synthetic-sudo >output 2>&1; then exit 29; fi
+grep -F 'Не удалось загрузить архив' output >/dev/null
+check_master 14
+rm server/fail-upload
+"${deploy[@]}" --no-backup <<<synthetic-sudo >output 2>&1
+[[ $(cat server/deploy/version) == new && $(cat server/service) == active ]]
+check_master 15
+echo 'OK --no-backup cleans the temporary directory on upload failure and success'
+
+touch server/interrupt-upload
+status=0
+isolated_run "${deploy[@]}" --no-backup || status=$?
+[[ $status == 130 && ! -e server/interrupt-upload ]]
+check_master 16
+echo 'OK TERM during upload cleans the temporary directory and progress pipe'
